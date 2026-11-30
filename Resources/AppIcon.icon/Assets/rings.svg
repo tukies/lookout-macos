@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<circle cx="512" cy="512" r="150.0" fill="none" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="10"/>
+<circle cx="512" cy="512" r="270.0" fill="none" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="10"/>
+<circle cx="512" cy="512" r="390.0" fill="none" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="10"/>
+<line x1="112" y1="512" x2="912" y2="512" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="6"/>
+<line x1="512" y1="112" x2="512" y2="912" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="6"/>
+</svg>

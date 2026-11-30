@@ -35,7 +35,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/Lookout" "$APP/Contents/MacOS/Lookout"
 cp "$BIN/lookout-fanctl" "$APP/Contents/Resources/lookout-fanctl"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# The layered icon (Assets.car, macOS 26+) and an .icns for older systems.
+xcrun actool --compile "$APP/Contents/Resources" --platform macosx --minimum-deployment-target 14.0 \
+    --app-icon AppIcon --output-partial-info-plist "$(mktemp)" Resources/AppIcon.icon >/dev/null
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(git rev-list --count HEAD 2>/dev/null || echo 1)" "$APP/Contents/Info.plist"
 lipo -info "$APP/Contents/MacOS/Lookout"
 

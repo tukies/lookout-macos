@@ -11,7 +11,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/Lookout" "$APP/Contents/MacOS/Lookout"
 cp "$BIN/lookout-fanctl" "$APP/Contents/Resources/lookout-fanctl"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# The layered icon (Assets.car, macOS 26+) and an .icns for older systems.
+xcrun actool --compile "$APP/Contents/Resources" --platform macosx --minimum-deployment-target 14.0 \
+    --app-icon AppIcon --output-partial-info-plist "$(mktemp)" Resources/AppIcon.icon >/dev/null
 codesign --force --sign - "$APP/Contents/Resources/lookout-fanctl"
 codesign --force --sign - "$APP"
 echo "Built $APP ($(du -sh "$APP" | cut -f1))"
