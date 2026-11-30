@@ -11,6 +11,10 @@ public struct Fan: Equatable, Sendable, Identifiable, Codable {
     public var manual: Bool
     public var id: Int { index }
 
+    public init(index: Int, rpm: Double, min: Double, max: Double, target: Double?, manual: Bool) {
+        self.index = index; self.rpm = rpm; self.min = min; self.max = max; self.target = target; self.manual = manual
+    }
+
     /// 0 to 1 between the fan's own minimum and maximum.
     public var level: Double { max > min ? Swift.max(0, Swift.min(1, (rpm - min) / (max - min))) : 0 }
 }

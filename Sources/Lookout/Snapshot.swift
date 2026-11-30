@@ -40,6 +40,39 @@ enum Snapshot {
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
         host.cacheDisplay(in: host.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        try? framed(rep, dark: dark).representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    /// The panel as it floats under the menu bar: rounded, a soft shadow, a hairline edge,
+    /// on a transparent background so it sits well on light and dark pages.
+    private static func framed(_ panel: NSBitmapImageRep, dark: Bool) -> NSBitmapImageRep {
+        let scale = Double(panel.pixelsWide) / max(panel.size.width, 1)
+        let pad = 44 * scale, radius = 12 * scale
+        let w = Double(panel.pixelsWide), h = Double(panel.pixelsHigh)
+        let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(w + 2 * pad), pixelsHigh: Int(h + 2 * pad),
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: out)
+        let rect = NSRect(x: pad, y: pad, width: w, height: h)
+        let shape = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 26 * scale
+        shadow.shadowOffset = NSSize(width: 0, height: -10 * scale)
+        shadow.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.45 : 0.22)
+        shadow.set()
+        (dark ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
+        shape.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+        panel.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
+        (dark ? NSColor(white: 1, alpha: 0.14) : NSColor(white: 0, alpha: 0.12)).setStroke()
+        shape.lineWidth = scale
+        shape.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+        return out
     }
 }

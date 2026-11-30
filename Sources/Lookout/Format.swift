@@ -42,6 +42,11 @@ extension Color {
 enum Icons {
     private static var cache: [String: NSImage] = [:]
 
+    /// Part of macOS rather than something you installed: drawn with a gear, not a terminal.
+    static func isSystem(_ p: Proc) -> Bool {
+        p.uid != getuid() || p.path.isEmpty || ["/System/", "/usr/", "/sbin/", "/Library/Apple/"].contains(where: p.path.hasPrefix)
+    }
+
     static func icon(for p: Proc) -> NSImage? {
         guard let r = p.path.range(of: ".app/", options: .caseInsensitive) else { return nil }
         let bundle = String(p.path[..<r.upperBound].dropLast())

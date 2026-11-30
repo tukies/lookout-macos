@@ -17,6 +17,12 @@ public struct MemoryStats: Equatable, Sendable {
     public var swapTotal: UInt64
     public var pressure: Pressure
 
+    public init(total: UInt64, app: UInt64, wired: UInt64, compressed: UInt64, cached: UInt64, free: UInt64,
+                swapUsed: UInt64, swapTotal: UInt64, pressure: Pressure) {
+        self.total = total; self.app = app; self.wired = wired; self.compressed = compressed; self.cached = cached
+        self.free = free; self.swapUsed = swapUsed; self.swapTotal = swapTotal; self.pressure = pressure
+    }
+
     /// App + wired + compressed, as Activity Monitor's "Memory Used".
     public var used: UInt64 { app + wired + compressed }
 

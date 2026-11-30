@@ -1,91 +1,184 @@
-# Lookout
+<p align="center">
+  <img src="docs/images/icon.png" width="128" height="128" alt="Lookout icon: a radar that has caught one amber blip">
+</p>
 
-A light menu bar monitor for macOS 14+: processes explained in plain English, memory,
-fans you can read and set, history in SQLite, and alerts when something runs above its
-own usual or keeps running after whatever started it has gone.
+<h1 align="center">Lookout</h1>
+
+<p align="center">
+  <b>A light menu bar monitor for macOS that tells you what's running, why,<br>
+  and what got left behind.</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/tukies/lookout-macos/releases/latest"><img src="https://img.shields.io/github/v/release/tukies/lookout-macos?label=release&color=34c759" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-111?logo=apple" alt="macOS 14 or later">
+  <img src="https://img.shields.io/badge/Apple%20silicon%20%2B%20Intel-universal-555" alt="Universal">
+  <img src="https://img.shields.io/badge/notarized-Developer%20ID-0a84ff" alt="Notarized">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache 2.0"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/tukies/lookout-macos/releases/latest"><b>Download</b></a> ·
+  <a href="#features">Features</a> ·
+  <a href="#light-by-design">Footprint</a> ·
+  <a href="#fan-control">Fan control</a> ·
+  <a href="#build-from-source">Build</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/processes-dark.png">
+    <img src="docs/images/processes-light.png" width="460" alt="Lookout's Processes tab: an abandoned headless Chrome at 383% CPU flagged with a Quit button, mds_stores busier than usual, and processes grouped under their parents">
+  </picture>
+</p>
+
+## Why
+
+A test script exits, and the headless Chrome it started doesn't. Its GPU helper keeps
+drawing a blank page in software, on four cores, for hours. The fans spin up, the battery
+drains, and Activity Monitor shows a row called *Google Chrome Helper*.
+
+Lookout says what it is instead: an **abandoned headless Google Chrome**, started from a
+temporary profile, whose parent has exited, using 383% CPU. Click **Quit** and it's gone.
+
+It does the same for everything else: every process gets a plain-English note, groups
+under the process that started it, and is compared with **its own usual**, not a fixed limit.
+And it does all of this while barely registering in its own list.
+
+## Features
+
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/memory-dark.png">
+        <img src="docs/images/memory-light.png" alt="Memory tab: apps, wired, compressed and cached memory, pressure, and memory by app">
+      </picture>
+      <b>Memory</b>
+    </td>
+    <td width="33%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/fans-dark.png">
+        <img src="docs/images/fans-light.png" alt="Fans tab: both fans at a fixed 3,600 rpm, with Auto, Quiet, Medium and Max">
+      </picture>
+      <b>Fans</b>
+    </td>
+    <td width="33%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/history-dark.png">
+        <img src="docs/images/history-light.png" alt="History tab: CPU and temperature over 24 hours and the heaviest programs">
+      </picture>
+      <b>History</b>
+    </td>
+  </tr>
+</table>
+
+**🔎 Catches what's left running.** Processes whose parent has exited are flagged with their
+whole tree: headless and automation browsers (`--headless`, `--remote-debugging-port`,
+`--enable-automation`) and dev runtimes such as node, python, vite or chromedriver that
+`launchctl` doesn't manage. The flag names the temporary profile or script it came from.
+
+**📈 Knows each process's usual.** Every program's CPU goes into a local SQLite history once
+a minute. You're alerted when something runs well above *its own* normal (three minutes over
+both 20% and 1.5× its 95th percentile + 10 for the past week), not when a compiler does what
+compilers do.
+
+**🗂️ Processes, explained and grouped.** A one-line note for what each process is ("Spotlight's
+index database", "a tab in Safari", "Chrome's graphics process, drawing in software on the
+CPU"), grouped under their parents with group totals: Ghostty › zsh › swift-build ›
+swift-frontend. The list holds still while your pointer is on it, and only moves a row when
+it's clearly overtaken.
+
+**🧠 Memory that makes sense.** Apps, wired, compressed and cached memory, pressure (what
+actually matters), swap, and memory by app with every helper counted under its app. Hover an
+app and click ✕ to force quit all of it at once.
+
+**🌀 Fans you control.** Speed and range of each fan, CPU and GPU temperature, and Auto or one
+fixed speed (Quiet, Medium, Max or anywhere in between). Fans always go back to Auto when
+Lookout quits.
+
+**🕰️ History.** CPU and temperature over the last hour, day or week, and the heaviest programs.
+
+<sub>Screenshots use sample data: `Lookout --snapshot <dir> --demo`.</sub>
+
+## Light by design
+
+A monitor shouldn't be the thing you have to monitor. Measured on an M3 Pro with the panel
+closed, once settled:
+
+| | Lookout |
+|---|---|
+| CPU | **0.35%** of one core |
+| Memory | **18 MB** |
+| Wakeups | **0.8 per second** |
+| Download | **3.5 MB**, universal |
+| Network | **none**: no updater, no analytics, no telemetry |
+
+- **Straight from the kernel.** Your own processes are read with `proc_pid_rusage`, one call
+  each. Only root processes, which macOS won't describe to an app, need `ps`: once a minute
+  with the panel closed.
+- **Slow when nobody's looking.** One sample every 10 s with the panel closed and every 2 s
+  open, on a timer with 20% tolerance so macOS can batch the wakeups.
+- **Nothing drawn in the background.** With the panel closed only the menu bar label updates.
+- **One write a minute.** History is written once a minute, in a single transaction.
 
 ## Install
 
-Download `Lookout-<version>.dmg` from [Releases](https://github.com/tukies/lookout-macos/releases),
-open it and drag **Lookout** onto **Applications**. It runs in the menu bar (no Dock icon).
-Needs macOS 14 or later, Apple silicon or Intel.
+1. Download **Lookout-0.6.0.dmg** from [Releases](https://github.com/tukies/lookout-macos/releases/latest).
+2. Open it and drag **Lookout** onto **Applications**.
+3. Open Lookout. It lives in the menu bar, with no Dock icon.
 
-## What it does
-
-- **Processes**: CPU (percent of one core) and memory per process, with a one-line note on
-  what it is. Click a row for its usual CPU, how long it has run, its parent, its arguments,
-  Quit and Force Quit.
-- **Left running**: processes whose parent exited are flagged with their whole tree: headless
-  or automation browsers (`--headless`, `--remote-debugging-port`, `--enable-automation`)
-  and dev runtimes (node, python, vite, chromedriver…) that `launchctl` doesn't manage.
-  The flag names the temporary profile or script it came from.
-- **Above its usual**: every executable's per-minute CPU goes into SQLite. An alert fires
-  after 3 straight minutes above both 20% and 1.5× its 95th percentile + 10 over the last
-  week, once it has 4 hours of history. Before that, only a process holding 90% or more
-  for 5 minutes is flagged.
-- **Memory**: apps, wired, compressed and cached memory, pressure, swap, and memory by app
-  (every helper counted under its app). Hover an app and click ✕ to force quit all of its
-  processes at once.
-- **Fans**: speed, minimum and maximum of each fan, CPU and GPU temperature. Auto, or one fixed
-  speed for all fans (Quiet, Medium, Max or a slider).
-- **History**: CPU and temperature over 1 h, 24 h or 7 days, and the heaviest executables.
-
-## Footprint
-
-Measured on an M3 Pro (`proc_pid_rusage`, panel closed, after it settled):
-
-| | Lookout | System Sentinel 1.0.2 |
-|---|---|---|
-| CPU | 0.35% of one core | ~7% |
-| Memory | 18 MB | 73–80 MB |
-| Wakeups | 0.8 / s | ~10 / s |
-| App size | 1.7 MB | 18 MB binary |
-| Processes launched | `launchctl list` once a minute, `ps` once a minute for root processes | `ps`, `top`, `netstat`, `system_profiler`, … |
-| Network | none | GitHub, Cloudflare, Google, Apple… |
-
-How: your own processes come straight from the kernel (`proc_pid_rusage`). Only root
-processes need `ps`, which runs every 60 s while the panel is closed and every 10 s while it
-is open. Sampling runs every 10 s with the panel closed (2 s open) on a timer with 20%
-tolerance, so macOS can batch the wakeups. With the panel closed nothing is drawn except the
-menu bar label. History is written once a minute in one transaction. The SMC is read every 30 s while the panel is closed.
-
-## Build and run
-
-```bash
-scripts/build-app.sh            # build/Lookout.app
-scripts/build-app.sh --install  # copy to ~/Applications and open it
-swift test
-```
-
-`Lookout --snapshot <dir>` renders every tab, light and dark, to PNG and quits.
-
-Open at Login is off until you turn it on (gear menu).
+Signed with a Developer ID and notarized by Apple. macOS 14 or later, Apple silicon or Intel.
+**Open at Login** is in the ⚙ menu, off until you turn it on.
 
 ## Fan control
 
-Reading fans needs nothing. Setting them needs root, so **Install Fan Helper…** (Fans tab)
-copies `lookout-fanctl` to `/Library/PrivilegedHelperTools/` (owned by root) and adds
-`/etc/sudoers.d/lookout-fanctl`, which lets only that one program run as root without a
-password. macOS asks for your password once. The helper accepts only `status`,
-`set <fan> <rpm>` (checked against the fan's own minimum and maximum) and
-`auto [<fan>|all]`.
+Reading fans needs nothing. Setting them needs root, so **Install Fan Helper…** on the Fans
+tab copies a small program, `lookout-fanctl`, to `/Library/PrivilegedHelperTools/` and adds a
+`sudoers` rule that lets **only that program** run as root. macOS asks for your password once.
 
-Fans go back to Auto when Lookout quits (including on SIGTERM), and on launch if a crash
-left them fixed. On Apple silicon M3 and later the helper sets `Ftst` before taking a fan
-and clears it once every fan is back on Auto, returning control to macOS's thermal management.
+The helper only reads (`status`, `keys`), sets a speed (`set <fan> <rpm>`, checked against
+the fan's own minimum and maximum) or hands fans back (`auto`). It accepts nothing else. Fans go back to Auto when Lookout quits,
+when it's killed, and on the next launch if a crash left them fixed. On M3 and later it also
+hands control back to macOS's thermal management.
 
-Remove it from the gear menu, or:
+To remove it, use **⚙ → Remove Fan Helper…**, or:
 
 ```bash
 sudo rm /etc/sudoers.d/lookout-fanctl /Library/PrivilegedHelperTools/lookout-fanctl
 ```
 
-## Data
+## Privacy
 
-`~/Library/Application Support/Lookout/history.sqlite`: `proc_minute (key, m, name, cpu, mem)`
-and `sys_minute (m, cpu, mem, fan, temp)`, where `m` is minutes since 1970. Kept 30 days.
+Lookout makes no network connections. Everything it records stays in
+`~/Library/Application Support/Lookout/history.sqlite`, kept for 30 days:
 
-## Releasing
+- `proc_minute (key, m, name, cpu, mem)`: per executable, per minute it was active
+- `sys_minute (m, cpu, mem, fan, temp)`: the whole Mac, per minute
+
+`m` is minutes since 1970. Open it with any SQLite tool.
+
+## Build from source
+
+Needs Xcode 26 or later, which compiles the Icon Composer icon.
+
+```bash
+git clone https://github.com/tukies/lookout-macos.git
+cd lookout-macos
+swift test
+scripts/build-app.sh --install    # builds build/Lookout.app, copies it to ~/Applications, opens it
+```
+
+| | |
+|---|---|
+| `Sources/LookoutCore` | sampling, SMC and fans, history and baselines, orphan detection, process notes. No UI. |
+| `Sources/Lookout` | the SwiftUI menu bar app |
+| `Sources/lookout-fanctl` | the root fan helper |
+| `scripts/make-icon.swift` | generates the Icon Composer icon in `Resources/AppIcon.icon` |
+
+`Lookout --snapshot <dir> [--demo]` renders every tab, light and dark, to PNG and quits.
+
+### Releasing
 
 ```bash
 LOOKOUT_SIGN_ID="Developer ID Application: Your Name (TEAMID)" \
@@ -93,13 +186,13 @@ LOOKOUT_NOTARY_PROFILE=lookout-notary \
 scripts/release.sh 0.6.0
 ```
 
-Builds a universal app, signs it and the fan helper with the hardened runtime, wraps it in
-a drag-to-Applications disk image, notarizes and staples it, and writes `dist/Lookout-0.6.0.dmg`
-plus its SHA-256. Create the notary profile once with
+Runs the tests, builds a universal app, signs it and the fan helper with the hardened runtime,
+wraps it in a drag-to-Applications disk image, notarizes and staples it, and writes
+`dist/Lookout-<version>.dmg` with its SHA-256. Create the notary profile once with
 `xcrun notarytool store-credentials lookout-notary`.
 
 ## License
 
-Apache 2.0, see [LICENSE](LICENSE). The SMC struct layout and many of the process notes are
-adapted from [System Sentinel](https://github.com/andrewbakercloudscale/system-sentinel)
-(MIT, Andrew Baker); its notice is in [NOTICE](NOTICE).
+[Apache 2.0](LICENSE). The SMC struct layout and many of the process notes are adapted from
+[System Sentinel](https://github.com/andrewbakercloudscale/system-sentinel) (MIT, Andrew Baker);
+its notice is in [NOTICE](NOTICE).

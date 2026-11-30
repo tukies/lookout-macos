@@ -20,6 +20,9 @@ final class FanControl {
 
     private init() { refreshInstalled() }
 
+    /// Screenshots: show the controls as if the helper were installed, fans fixed at 3,600 rpm.
+    func loadDemo() { installed = true; mode = .fixed(3600) }
+
     func refreshInstalled() {
         installed = FileManager.default.isExecutableFile(atPath: Self.helperPath) && FileManager.default.fileExists(atPath: Self.sudoersPath)
     }

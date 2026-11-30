@@ -47,6 +47,12 @@ final class Monitor {
     }
 
     private init() {
+        if Demo.enabled {
+            // Sample data only: a throwaway database, no sampling, nothing real shown.
+            history = try? History(url: FileManager.default.temporaryDirectory.appendingPathComponent("lookout-demo-\(UUID().uuidString).sqlite"))
+            loadDemo()
+            return
+        }
         history = try? History(url: Self.dataDir.appendingPathComponent("history.sqlite"))
         tick()
         reschedule()
@@ -56,6 +62,7 @@ final class Monitor {
     }
 
     private func reschedule() {
+        if Demo.enabled { return }
         timer?.invalidate()
         let every = panelOpen ? openInterval : closedInterval
         timer = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { _ in Task { @MainActor in Monitor.shared.tick() } }
@@ -64,7 +71,7 @@ final class Monitor {
     }
 
     func tick() {
-        guard !busy else { return }
+        guard !busy, !Demo.enabled else { return }
         busy = true
         let now = Date()
         let dt = min(max(now.timeIntervalSince(lastTick), 0.5), 120)
@@ -149,6 +156,20 @@ final class Monitor {
     func forceQuit(_ pids: [Int32]) {
         for pid in pids where pid != getpid() { _ = sampler.kill(pid, force: true) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { Monitor.shared.tick() }
+    }
+
+    private func loadDemo() {
+        let d = Demo.state()
+        processes = d.processes
+        args = d.args
+        cpu = d.cpu
+        memory = d.memory
+        fans = d.fans
+        temps = d.temps
+        alerts = d.alerts
+        orphans = OrphanDetector.find(d.processes, me: Demo.me, launchdPIDs: [], regularApps: [3120, 3501, 3602, 3710, 2210, 1201]) { d.args[$0] }
+        if let history { Demo.seed(history, procs: d.processes) }
+        FanControl.shared.loadDemo()
     }
 
     func dismiss(_ id: String) {

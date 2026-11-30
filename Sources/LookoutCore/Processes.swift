@@ -20,6 +20,11 @@ public struct Proc: Equatable, Sendable, Identifiable {
     public var direct: Bool
     public var id: Int32 { pid }
 
+    public init(pid: Int32, ppid: Int32, uid: uid_t, name: String, path: String, started: Date?, cpu: Double, memory: UInt64, direct: Bool) {
+        self.pid = pid; self.ppid = ppid; self.uid = uid; self.name = name; self.path = path
+        self.started = started; self.cpu = cpu; self.memory = memory; self.direct = direct
+    }
+
     /// What history and baselines are keyed on: the executable, so every Chrome helper shares one.
     public var key: String { path.isEmpty ? name : path }
 

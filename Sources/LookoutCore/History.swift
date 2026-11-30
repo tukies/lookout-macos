@@ -9,6 +9,8 @@ public final class History: @unchecked Sendable {
         public let minutes: Int
         public let median: Double
         public let p95: Double
+
+        public init(minutes: Int, median: Double, p95: Double) { self.minutes = minutes; self.median = median; self.p95 = p95 }
     }
 
     public struct SystemRow: Equatable, Sendable {
@@ -197,6 +199,8 @@ public struct Watchdog: Sendable {
         public let cpu: Double
         public let reason: Reason
         public var id: String { key }
+
+        public init(key: String, name: String, cpu: Double, reason: Reason) { self.key = key; self.name = name; self.cpu = cpu; self.reason = reason }
     }
 
     public static let floor = 20.0

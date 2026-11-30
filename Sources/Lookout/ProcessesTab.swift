@@ -227,8 +227,7 @@ private struct ProcessRow: View {
     @ViewBuilder private var icon: some View {
         if let i = Icons.icon(for: p) { Image(nsImage: i).resizable() }
         else {
-            let system = p.uid == 0 || ["/System/", "/usr/", "/sbin/", "/Library/Apple/"].contains(where: p.path.hasPrefix)
-            Image(systemName: system ? "gearshape" : "terminal").foregroundStyle(.secondary)
+            Image(systemName: Icons.isSystem(p) ? "gearshape" : "terminal").foregroundStyle(.secondary)
         }
     }
 }

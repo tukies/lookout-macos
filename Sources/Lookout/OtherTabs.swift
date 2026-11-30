@@ -84,7 +84,7 @@ struct MemoryTab: View {
                     Text("Pressure: \(monitor.memory.pressure.label)").font(.callout.weight(.medium))
                         .foregroundStyle(monitor.memory.pressure == .normal ? Color.primary : Color.attention)
                     Text(pressureNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Text("Swap used: \(Fmt.bytes(monitor.memory.swapUsed))").font(.caption).foregroundStyle(.secondary)
+                    Text(monitor.memory.swapUsed == 0 ? "No swap in use" : "Swap used: \(Fmt.bytes(monitor.memory.swapUsed))").font(.caption).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     Text("By app").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 4)
@@ -113,7 +113,7 @@ struct MemoryTab: View {
         var body: some View {
             HStack(spacing: 8) {
                 if let i = Icons.icon(for: app.proc) { Image(nsImage: i).resizable().frame(width: 16, height: 16) }
-                else { Image(systemName: "terminal").frame(width: 16).foregroundStyle(.secondary) }
+                else { Image(systemName: Icons.isSystem(app.proc) ? "gearshape" : "terminal").frame(width: 16).foregroundStyle(.secondary) }
                 Text(app.name).lineLimit(1)
                 if app.count > 1 && !ended { Text("\(app.count) processes").font(.caption).foregroundStyle(.secondary) }
                 Spacer()
@@ -282,7 +282,8 @@ struct HistoryTab: View {
             }
             .padding(14)
         }
-        .task(id: hours) { load() }
+        .onAppear { load() }
+        .onChange(of: hours) { load() }
     }
 
     private func load() {
