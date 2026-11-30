@@ -58,7 +58,7 @@ public final class History: @unchecked Sendable {
     public func record(_ procs: [Proc], machineCPU: Double, memUsed: UInt64, fanRPM: Double?, temp: Double?, dt: Double, at now: Date = Date()) {
         lock.lock(); defer { lock.unlock() }
         let m = Int64(now.timeIntervalSince1970 / 60)
-        if m != minute { flushLocked(); minute = m }
+        if m != minute { flushLocked(reset: true); minute = m }
         for p in procs {
             // Several processes share a key (every Chrome helper): CPU adds up, memory too.
             var a = acc[p.key] ?? (p.name, 0, 0, 0)
@@ -80,10 +80,15 @@ public final class History: @unchecked Sendable {
         if let temp { sys.temp = max(sys.temp ?? 0, temp) }
     }
 
-    public func flush() { lock.lock(); flushLocked(); lock.unlock() }
+    /// Writes the minute so far. The minute keeps collecting: its row is rewritten, complete,
+    /// when the minute ends, so a mid-minute flush loses nothing.
+    public func flush() { lock.lock(); flushLocked(reset: false); lock.unlock() }
 
-    private func flushLocked() {
-        guard minute != 0, sys.dt > 0 else { acc = [:]; sys = (0, 0, 0, nil, nil); return }
+    private func flushLocked(reset: Bool) {
+        guard minute != 0, sys.dt > 0 else {
+            if reset { acc = [:]; sys = (0, 0, 0, nil, nil) }
+            return
+        }
         let span = sys.dt
         exec("BEGIN")
         var stmt: OpaquePointer?
@@ -111,8 +116,10 @@ public final class History: @unchecked Sendable {
         }
         sqlite3_finalize(stmt)
         exec("COMMIT")
-        acc = [:]
-        sys = (0, 0, 0, nil, nil)
+        if reset {
+            acc = [:]
+            sys = (0, 0, 0, nil, nil)
+        }
         if Date().timeIntervalSince(lastPrune) > 86_400 {
             lastPrune = Date()
             let cutoff = Int64(Date().timeIntervalSince1970 / 60 - Self.keepDays * 1440)
@@ -163,13 +170,20 @@ public final class History: @unchecked Sendable {
         return rows
     }
 
-    /// The heaviest executables by average CPU since `since`.
+    /// The heaviest executables by average CPU since `since`, averaged over the minutes
+    /// Lookout was recording: time asleep, or before it was installed, doesn't dilute it.
     public func top(since: Date, limit: Int = 10) -> [(name: String, key: String, avgCPU: Double, minutes: Int)] {
         lock.lock(); defer { lock.unlock() }
         let from = Int64(since.timeIntervalSince1970 / 60)
-        let span = max(1.0, Date().timeIntervalSince(since) / 60)
         var out: [(String, String, Double, Int)] = []
         var stmt: OpaquePointer?
+        var span = 1.0
+        if sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM sys_minute WHERE m >= ?", -1, &stmt, nil) == SQLITE_OK {
+            sqlite3_bind_int64(stmt, 1, from)
+            if sqlite3_step(stmt) == SQLITE_ROW { span = max(1.0, Double(sqlite3_column_int64(stmt, 0))) }
+        }
+        sqlite3_finalize(stmt)
+        stmt = nil
         let sql = "SELECT key, MAX(name), SUM(cpu), COUNT(*) FROM proc_minute WHERE m >= ? GROUP BY key ORDER BY SUM(cpu) DESC LIMIT ?"
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
             sqlite3_bind_int64(stmt, 1, from)
@@ -236,6 +250,8 @@ public struct Watchdog: Sendable {
                 recent[key] = r.allSatisfy({ $0 < 1 }) ? nil : r
             }
             acc = [:]; accDt = 0
+            // Names are refilled from every sample; keep only those still being tracked.
+            names = names.filter { recent[$0.key] != nil }
             result = evaluate(baseline: baseline)
         }
         minute = m

@@ -27,17 +27,28 @@ public struct ProcessForest: Sendable {
         func total(_ pid: Int32) {
             guard !done.contains(pid), !visiting.contains(pid), var n = nodes[pid] else { return }
             visiting.insert(pid)
-            for c in n.children {
+            var kept: [Int32] = []
+            for c in n.children where !visiting.contains(c) {
                 total(c)
                 if let cn = nodes[c] { n.cpu += cn.cpu; n.memory += cn.memory; n.count += cn.count }
+                kept.append(c)
             }
+            // A child that is also an ancestor is a cycle: cut it, so walking the tree ends.
+            n.children = kept
             nodes[pid] = n
             visiting.remove(pid)
             done.insert(pid)
         }
         for r in roots { total(r) }
         // Anything only reachable through a cycle becomes a root of its own.
-        for pid in nodes.keys where !done.contains(pid) { roots.append(pid); total(pid) }
+        for pid in nodes.keys.sorted() where !done.contains(pid) {
+            // Climb to a process on the cycle itself: one hanging below the cycle must stay
+            // a child, or it would be listed twice.
+            var top = pid, seen: Set<Int32> = [pid]
+            while let parent = nodes[top]?.proc.ppid, nodes[parent] != nil, seen.insert(parent).inserted { top = parent }
+            roots.append(top)
+            total(top)
+        }
     }
 
     public subscript(pid: Int32) -> Node? { nodes[pid] }

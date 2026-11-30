@@ -35,14 +35,17 @@ public enum OrphanDetector {
     /// - Parameters:
     ///   - launchdPIDs: pids `launchctl list` reports (agents meant to run on their own).
     ///   - regularApps: pids of apps you opened (NSRunningApplication), never orphans.
+    ///   - isRegularApp: the same question asked per pid, only for the few candidates left
+    ///     after the cheap checks. Listing every running app's kind is slow.
     ///   - args: reads a process's arguments; only called for candidates.
-    public static func find(_ procs: [Proc], me: uid_t = getuid(), launchdPIDs: Set<Int32>, regularApps: Set<Int32>,
-                            args: (Int32) -> [String]?) -> [Orphan] {
+    public static func find(_ procs: [Proc], me: uid_t = getuid(), launchdPIDs: Set<Int32>, regularApps: Set<Int32> = [],
+                            isRegularApp: ((Int32) -> Bool)? = nil, args: (Int32) -> [String]?) -> [Orphan] {
         let byParent = Dictionary(grouping: procs, by: \.ppid)
         func tree(_ p: Proc) -> [Proc] {
-            var out = [p], queue = [p.pid]
+            // `visited` guards against a parent cycle from a reused pid.
+            var out = [p], queue = [p.pid], visited: Set<Int32> = [p.pid]
             while let pid = queue.popLast() {
-                for c in byParent[pid] ?? [] { out.append(c); queue.append(c.pid) }
+                for c in byParent[pid] ?? [] where visited.insert(c.pid).inserted { out.append(c); queue.append(c.pid) }
             }
             return out
         }
@@ -51,7 +54,7 @@ public enum OrphanDetector {
             let exe = (p.path as NSString).lastPathComponent.lowercased()
             let isBrowser = p.appName != nil || ["chrome", "chromium", "headless_shell", "firefox", "msedge"].contains { exe.contains($0) }
             let isRuntime = runtimes.contains(exe) || runtimes.contains(p.name.lowercased())
-            guard isBrowser || isRuntime, let a = args(p.pid) else { continue }
+            guard isBrowser || isRuntime, isRegularApp?(p.pid) != true, let a = args(p.pid) else { continue }
             if isBrowser, a.contains(where: { arg in automationFlags.contains { arg.hasPrefix($0) } }) {
                 let profile = a.first { $0.hasPrefix("--user-data-dir=") }.map { String($0.dropFirst("--user-data-dir=".count)) }
                 found.append(Orphan(root: p, kind: .automationBrowser, tree: tree(p), origin: profile.map(describe)))

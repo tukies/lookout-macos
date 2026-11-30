@@ -40,12 +40,12 @@ public struct Proc: Equatable, Sendable, Identifiable {
 /// (`proc_pid_rusage`, one call each). macOS refuses that call for root and other users'
 /// processes, so those come from one `ps` run, done less often.
 public final class ProcessSampler: @unchecked Sendable {
-    private struct Prev { let cpuTime: UInt64; let at: UInt64 }
+    private struct Prev { let cpuTime: UInt64; let at: UInt64; let start: UInt64 }
     private var prev: [Int32: Prev] = [:]
     private var psPrev: [Int32: (cpuSeconds: Double, at: Date)] = [:]
     private var psStarted: [Int32: Date] = [:]
     private var psLast: (at: Date, rows: [Int32: (cpu: Double, rss: UInt64)])?
-    private var names: [Int32: (start: UInt64, name: String, path: String)] = [:]
+    private var names: [Int32: (start: UInt64, short: String, name: String, path: String)] = [:]
     private let me = getuid()
 
     public init() {
@@ -90,10 +90,11 @@ public final class ProcessSampler: @unchecked Sendable {
             } == 0
             if ok {
                 let cpuTime = ru.ri_user_time + ru.ri_system_time
-                if let p = prev[pid], now > p.at, cpuTime >= p.cpuTime {
+                // Same pid, different start time: a new process, not a continuation.
+                if let p = prev[pid], p.start == start, now > p.at, cpuTime >= p.cpuTime {
                     info.cpu = Double(cpuTime - p.cpuTime) / Double(now - p.at) * 100
                 }
-                prev[pid] = Prev(cpuTime: cpuTime, at: now)
+                prev[pid] = Prev(cpuTime: cpuTime, at: now, start: start)
                 info.memory = ru.ri_phys_footprint
             } else {
                 info.direct = false
@@ -148,13 +149,14 @@ public final class ProcessSampler: @unchecked Sendable {
     }
 
     private func identity(_ pid: Int32, _ short: String, start: UInt64) -> (String, String) {
-        if let c = names[pid], c.start == start, !c.path.isEmpty || start == 0 { return (c.name, c.path) }
+        // Without a start time (root processes) the short name is the only sign of a reused pid.
+        if let c = names[pid], c.start == start, c.short == short, !c.path.isEmpty || start == 0 { return (c.name, c.path) }
         var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
         let path = proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
         var name = short
         // The kernel truncates names (16 or 32 bytes); the path's last part is the full one.
         if let last = path.split(separator: "/").last, last.hasPrefix(name) || name.count >= 15 || name.isEmpty { name = String(last) }
-        names[pid] = (start, name, path)
+        names[pid] = (start, short, name, path)
         return (name, path)
     }
 
@@ -186,7 +188,8 @@ public final class ProcessSampler: @unchecked Sendable {
         return args
     }
 
-    public func kill(_ pid: Int32, force: Bool) -> Bool { Darwin.kill(pid, force ? SIGKILL : SIGTERM) == 0 }
+    /// Never pid 0 or below (kill would signal a whole process group) and never launchd.
+    public func kill(_ pid: Int32, force: Bool) -> Bool { pid > 1 && Darwin.kill(pid, force ? SIGKILL : SIGTERM) == 0 }
 }
 
 /// Runs a tool and returns its output. Used for `ps` and `launchctl` only.

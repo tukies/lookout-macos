@@ -17,6 +17,10 @@ final class FanControl {
     private(set) var mode: Mode = .auto
     private(set) var busy = false
     private(set) var error: String?
+    /// Helper runs go one at a time, in the order asked for: two overlapping runs could
+    /// otherwise finish out of order and leave the fans at the older setting.
+    @ObservationIgnored private let helperQueue = DispatchQueue(label: "lookout.fanctl", qos: .userInitiated)
+    @ObservationIgnored private var pending = 0
 
     private init() { refreshInstalled() }
 
@@ -35,7 +39,8 @@ final class FanControl {
         let commands: [[String]]
         switch newMode {
         case .auto: commands = [["auto", "all"]]
-        case .fixed(let rpm): commands = fans.map { ["set", "\($0.index)", "\(Int(min(max(rpm, $0.min), $0.max)))"] }
+        // Whole rpm inside the fan's limits: rounding a fractional limit outward would be refused.
+        case .fixed(let rpm): commands = fans.map { ["set", "\($0.index)", "\(Int(min(max(rpm.rounded(), $0.min.rounded(.up)), $0.max.rounded(.down))))"] }
         }
         run(commands)
     }
@@ -49,21 +54,26 @@ final class FanControl {
 
     /// Synchronous so it finishes before the app exits.
     func restoreBeforeQuit() {
-        guard installed, mode != .auto else { return }
-        _ = Self.sudo(["auto", "all"])
+        guard installed, mode != .auto || pending > 0 else { return }
+        // After any run still in flight, so that one cannot fix the fans again behind us.
+        helperQueue.sync { _ = Self.sudo(["auto", "all"]) }
     }
 
     private func run(_ commands: [[String]]) {
+        pending += 1
         busy = true
         error = nil
-        DispatchQueue.global(qos: .userInitiated).async {
+        helperQueue.async {
             var failure: String?
             for c in commands {
                 if let e = Self.sudo(c) { failure = e; break }
             }
+            // Some fans may already be fixed: the panel will say Auto, so make it true.
+            if failure != nil, commands.contains(where: { $0.first == "set" }) { _ = Self.sudo(["auto", "all"]) }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self.busy = false
+                    self.pending -= 1
+                    self.busy = self.pending > 0
                     self.error = failure
                     if failure != nil { self.mode = .auto }
                     Monitor.shared.tick()
@@ -122,6 +132,7 @@ final class FanControl {
     }
 
     private func runAdmin(_ shell: String) {
+        pending += 1
         busy = true
         error = nil
         let source = "do shell script \"\(shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" with administrator privileges"
@@ -131,7 +142,8 @@ final class FanControl {
             let message = (err?[NSAppleScript.errorNumber] as? Int) == -128 ? nil : err?[NSAppleScript.errorMessage] as? String
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self.busy = false
+                    self.pending -= 1
+                    self.busy = self.pending > 0
                     self.error = message
                     self.refreshInstalled()
                 }

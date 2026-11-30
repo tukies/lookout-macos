@@ -98,8 +98,8 @@ private struct Attention: View {
             ForEach(monitor.orphans) { o in
                 AttentionRow(icon: "exclamationmark.triangle.fill",
                              title: o.title,
-                             detail: "\(Fmt.cpu(o.cpu)) CPU · \(Fmt.bytes(o.memory)) · \(o.tree.count) processes · parent exited \(o.origin.map { "· \($0)" } ?? "")",
-                             action: "Quit", run: { monitor.kill(o.root.pid) },
+                             detail: "\(Fmt.cpu(o.cpu)) CPU · \(Fmt.bytes(o.memory)) · \(o.tree.count) processes · parent exited\(o.origin.map { " · \($0)" } ?? "")",
+                             action: "Quit", run: { monitor.quit(o) },
                              dismiss: { monitor.dismiss("orphan:\(o.root.pid)") })
             }
             ForEach(monitor.alerts) { a in

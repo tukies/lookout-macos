@@ -23,6 +23,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         MainActor.assumeIsolated {
             if let dir = Snapshot.dir { Snapshot.run(into: dir); return }
+            // One Lookout at a time: two would write the same history file, notify twice
+            // and undo each other's fan settings. The one already running stays.
+            if let id = Bundle.main.bundleIdentifier,
+               NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != getpid() }) {
+                exit(0)
+            }
             _ = Monitor.shared
             // pkill, logout or a shutdown script sends SIGTERM, which skips
             // applicationWillTerminate: fans must still go back to Auto.

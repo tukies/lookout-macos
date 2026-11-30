@@ -192,8 +192,11 @@ struct FansTab: View {
                     Text("macOS controls the fans, as it does by default.").font(.caption).foregroundStyle(.secondary)
                 } else {
                     HStack {
-                        Slider(value: $target, in: f.min...f.max, step: 100) { editing in
-                            if !editing { control.set(.fixed(target)) }
+                        // A fan whose limits could not be read has no range to slide over.
+                        if f.max > f.min {
+                            Slider(value: $target, in: f.min...f.max, step: min(100, f.max - f.min)) { editing in
+                                if !editing { control.set(.fixed(target)) }
+                            }
                         }
                         Text(Fmt.rpm(target)).monospacedDigit().frame(width: 72, alignment: .trailing)
                     }

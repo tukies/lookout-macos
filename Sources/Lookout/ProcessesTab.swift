@@ -81,8 +81,9 @@ struct ProcessesTab: View {
 
     private func toggleOpen(_ pid: Int32) {
         if open.contains(pid) { open.remove(pid) } else { open.insert(pid) }
-        // Opening a group is your own action: lay it out now, even while frozen.
-        refresh(force: true)
+        // Opening a group is your own action: its rows are laid out now, even while frozen.
+        // Everything else keeps its place: the pointer is on the list.
+        refresh()
     }
 
     private func newOrder() -> StableOrder<Int32> {
@@ -262,7 +263,7 @@ private struct Detail: View {
                 HStack {
                     Button("Quit") { monitor.kill(p.pid) }
                     Button("Force Quit") { monitor.kill(p.pid, force: true) }
-                    if let o = orphan, o.root.pid != p.pid { Button("Quit Whole Tree") { monitor.kill(o.root.pid) } }
+                    if let o = orphan, o.root.pid != p.pid { Button("Quit Whole Tree") { monitor.quit(o) } }
                     Spacer()
                     if !p.path.isEmpty {
                         Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p.path)]) } label: { Image(systemName: "folder") }
@@ -276,7 +277,8 @@ private struct Detail: View {
 
     private var usual: String {
         guard let b = monitor.baseline(p), b.minutes >= 30 else { return "not enough history yet" }
-        return "\(Fmt.cpu(b.median)) typical, \(Fmt.cpu(b.p95)) at most (\(b.minutes / 60) h of activity)"
+        let span = b.minutes < 60 ? "\(b.minutes) min" : "\(b.minutes / 60) h"
+        return "\(Fmt.cpu(b.median)) typical, \(Fmt.cpu(b.p95)) at most (\(span) of activity)"
     }
 
     private var parent: String {

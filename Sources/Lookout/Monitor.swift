@@ -20,7 +20,16 @@ final class Monitor {
     private(set) var alerts: [Watchdog.Alert] = []
     private(set) var args: [Int32: [String]] = [:]
     let cores = CPUStats().cores
-    var panelOpen = false { didSet { if panelOpen != oldValue { reschedule(); if panelOpen { tick() } } } }
+    var panelOpen = false {
+        didSet {
+            guard panelOpen != oldValue else { return }
+            // The averages stopped when the panel closed; don't blend new readings into old ones.
+            // Arguments are cached per pid, and a pid may have been reused since: read them again.
+            if panelOpen { smoother = Smoother(tau: 6); args = [:] }
+            reschedule()
+            if panelOpen { tick() }
+        }
+    }
 
     // Settings.
     var openInterval: Double = 2
@@ -81,7 +90,6 @@ final class Monitor {
         let wantOrphans = now.timeIntervalSince(lastOrphanScan) >= (open ? 10 : 60)
         if wantSensors { lastSensors = now }
         if wantOrphans { lastOrphanScan = now }
-        let regular = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited }.map(\.processIdentifier))
         let known = launchd
 
         let cores = Double(self.cores)
@@ -97,7 +105,11 @@ final class Monitor {
             if wantOrphans {
                 let l = OrphanDetector.launchdPIDs()
                 launchdNow = l
-                orphans = OrphanDetector.find(procs, launchdPIDs: l.isEmpty ? known : l, regularApps: regular, args: ProcessSampler.arguments)
+                // An app you opened is never an orphan. Asked per candidate: listing every running
+                // app's kind costs ~20 ms, and nearly all are already ruled out by launchd's list.
+                orphans = OrphanDetector.find(procs, launchdPIDs: l.isEmpty ? known : l,
+                                              isRegularApp: { NSRunningApplication(processIdentifier: $0).map { $0.activationPolicy != .prohibited } ?? false },
+                                              args: ProcessSampler.arguments)
             }
             history?.record(procs, machineCPU: machine * cores, memUsed: mem.used,
                             fanRPM: fans?.map(\.rpm).max(), temp: temps?.cpu, dt: dt, at: now)
@@ -118,12 +130,17 @@ final class Monitor {
         if let temps { self.temps = temps }
         if let launchd, !launchd.isEmpty { self.launchd = launchd }
         if let orphans {
+            // "Ignore until it changes": a dismissal lasts only while the thing is still there.
+            let found = Set(orphans.map { "orphan:\($0.root.pid)" })
+            dismissed = dismissed.filter { !$0.hasPrefix("orphan:") || found.contains($0) }
             self.orphans = orphans.filter { !dismissed.contains("orphan:\($0.root.pid)") }
             for o in self.orphans where o.cpu >= 5 || now.timeIntervalSince(o.root.started ?? now) > 600 {
                 notify(id: "orphan:\(o.root.pid)", title: o.title, body: "\(Fmt.cpu(o.cpu)) CPU, \(Fmt.bytes(o.memory)). Its parent has exited\(o.origin.map { ", from \($0)" } ?? "").")
             }
         }
         if let a = watchdog.feed(procs, dt: dt, at: now, baseline: { [history] in history?.baseline($0) }) {
+            let standing = Set(a.map { "alert:\($0.key)" })
+            dismissed = dismissed.filter { !$0.hasPrefix("alert:") || standing.contains($0) }
             alerts = a.filter { !dismissed.contains("alert:\($0.key)") }
             for x in alerts {
                 switch x.reason {
@@ -149,6 +166,17 @@ final class Monitor {
 
     func kill(_ pid: Int32, force: Bool = false) {
         _ = sampler.kill(pid, force: force)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { Monitor.shared.lastOrphanScan = .distantPast; Monitor.shared.tick() }
+    }
+
+    /// Asks an orphan and everything under it to quit, children first. Only processes that
+    /// are still the ones the scan saw (same pid and executable) are signalled.
+    func quit(_ orphan: Orphan) {
+        let me = getuid()
+        let current = Dictionary(processes.map { ($0.pid, $0.path) }, uniquingKeysWith: { a, _ in a })
+        for p in orphan.tree.reversed() where p.uid == me && p.pid != getpid() && p.pid > 1 {
+            if p.pid == orphan.root.pid || current[p.pid] == p.path { _ = sampler.kill(p.pid, force: false) }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { Monitor.shared.lastOrphanScan = .distantPast; Monitor.shared.tick() }
     }
 
@@ -181,6 +209,9 @@ final class Monitor {
     private func notify(id: String, title: String, body: String) {
         guard !notified.contains(id) else { return }
         notified.insert(id)
+        // Run as a bare binary (swift run, --snapshot) there is no bundle, and asking for
+        // the notification centre raises an exception.
+        guard Bundle.main.bundleIdentifier != nil else { return }
         let c = UNUserNotificationCenter.current()
         c.requestAuthorization(options: [.alert, .sound]) { ok, _ in
             guard ok else { return }

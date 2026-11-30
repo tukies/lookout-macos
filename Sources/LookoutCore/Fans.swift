@@ -51,27 +51,42 @@ public enum Fans {
         let fans = read(smc)
         guard let f = fans.first(where: { $0.index == i }) else { throw ControlError.noFan(i) }
         guard rpm >= f.min, rpm <= f.max else { throw ControlError.outOfRange(rpm, f.min, f.max) }
-        if smc.exists("Ftst") { try smc.write("Ftst", 1) }
-        // After Ftst, thermalmonitord can take a few seconds to let go; the mode write fails until it does.
-        var lastError: Error?
-        for _ in 0..<20 {
-            do {
-                try smc.write("F\(i)Md", 1)
-                if smc.double("F\(i)Md") == 1 { lastError = nil; break }
-            } catch { lastError = error }
-            wait(0.5)
+        do {
+            if smc.exists("Ftst") { try smc.write("Ftst", 1) }
+            // After Ftst, thermalmonitord can take a few seconds to let go; the mode write fails until it does.
+            var lastError: Error?
+            for _ in 0..<20 {
+                do {
+                    try smc.write("F\(i)Md", 1)
+                    lastError = nil
+                    if smc.double("F\(i)Md") == 1 { break }
+                } catch { lastError = error }
+                wait(0.5)
+            }
+            if let lastError { throw lastError }
+            guard smc.double("F\(i)Md") == 1 else { throw ControlError.notReleased }
+            try smc.write("F\(i)Tg", rpm)
+        } catch {
+            // Never leave macOS's thermal control switched off (Ftst) or a fan in manual
+            // mode without a target: hand this fan back before reporting the failure.
+            try? setAuto(smc, fan: i)
+            throw error
         }
-        if let lastError { throw lastError }
-        guard smc.double("F\(i)Md") == 1 else { throw ControlError.notReleased }
-        try smc.write("F\(i)Tg", rpm)
     }
 
     /// Gives fan `i` (or every fan) back to macOS. Root only.
     public static func setAuto(_ smc: SMC, fan i: Int?) throws {
         let all = (0..<count(smc))
-        for n in all where i == nil || n == i { try smc.write("F\(n)Md", 0) }
+        // Try every fan even if one write fails: one stuck fan must not keep the rest fixed.
+        var firstError: Error?
+        for n in all where i == nil || n == i {
+            do { try smc.write("F\(n)Md", 0) } catch { firstError = firstError ?? error }
+        }
         // Hand the thermal system back only once no fan is still fixed.
-        if smc.exists("Ftst"), all.allSatisfy({ smc.double("F\($0)Md") != 1 }) { try smc.write("Ftst", 0) }
+        if smc.exists("Ftst"), all.allSatisfy({ smc.double("F\($0)Md") != 1 }) {
+            do { try smc.write("Ftst", 0) } catch { firstError = firstError ?? error }
+        }
+        if let firstError { throw firstError }
     }
 }
 
