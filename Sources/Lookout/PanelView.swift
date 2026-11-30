@@ -1,0 +1,166 @@
+import AppKit
+import LookoutCore
+import SwiftUI
+
+enum Tab: String, CaseIterable, Identifiable {
+    case processes = "Processes", memory = "Memory", fans = "Fans", history = "History"
+    var id: String { rawValue }
+}
+
+struct PanelView: View {
+    @State private var monitor = Monitor.shared
+    @AppStorage("tab") private var tab: Tab = .processes
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Summary()
+                .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 10)
+            if !monitor.orphans.isEmpty || !monitor.alerts.isEmpty {
+                Attention().padding(.horizontal, 14).padding(.bottom, 10)
+            }
+            Picker("", selection: $tab) {
+                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .padding(.horizontal, 14).padding(.bottom, 8)
+            Divider()
+            Group {
+                switch tab {
+                case .processes: ProcessesTab()
+                case .memory: MemoryTab()
+                case .fans: FansTab()
+                case .history: HistoryTab()
+                }
+            }
+            .frame(height: 380)
+            Divider()
+            Footer().padding(.horizontal, 14).padding(.vertical, 8)
+        }
+        .frame(width: 400)
+        .onAppear { monitor.panelOpen = true }
+        .onDisappear { monitor.panelOpen = false }
+    }
+}
+
+// MARK: Summary
+
+private struct Summary: View {
+    @State private var monitor = Monitor.shared
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            Stat(label: "CPU", value: "\(Int(monitor.cpu.rounded()))%",
+                 detail: String(format: "%.1f of %d cores", monitor.machineCores, monitor.cores),
+                 tint: monitor.cpu >= 80 ? .critical : nil)
+            Stat(label: "Memory", value: Fmt.bytes(monitor.memory.used),
+                 detail: monitor.memory.pressure == .normal ? "of \(Fmt.bytes(monitor.memory.total))" : "pressure \(monitor.memory.pressure.label.lowercased())",
+                 tint: monitor.memory.pressure == .critical ? .critical : monitor.memory.pressure == .warning ? .attention : nil)
+            Stat(label: "Fans", value: fanValue, detail: fanDetail, tint: nil)
+            Stat(label: "Temp", value: monitor.temps.cpu.map { "\(Int($0.rounded()))°" } ?? "–",
+                 detail: monitor.temps.gpu.map { "GPU \(Int($0.rounded()))°" } ?? "CPU",
+                 tint: (monitor.temps.cpu ?? 0) >= 95 ? .attention : nil)
+        }
+    }
+
+    private var fanValue: String {
+        guard let max = monitor.fans.map(\.rpm).max() else { return "–" }
+        return max < 1 ? "Off" : "\(Int((max / 100).rounded()) * 100)"
+    }
+
+    private var fanDetail: String {
+        if monitor.fans.isEmpty { return "none" }
+        if case .fixed = FanControl.shared.mode { return "fixed speed" }
+        return (monitor.fans.map(\.rpm).max() ?? 0) < 1 ? "idle" : "rpm · auto"
+    }
+}
+
+private struct Stat: View {
+    let label: String, value: String, detail: String, tint: Color?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(tint ?? .primary)
+            Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: Attention
+
+/// Orphans and processes above their usual, each with one obvious action.
+private struct Attention: View {
+    @State private var monitor = Monitor.shared
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach(monitor.orphans) { o in
+                AttentionRow(icon: "exclamationmark.triangle.fill",
+                             title: o.title,
+                             detail: "\(Fmt.cpu(o.cpu)) CPU · \(Fmt.bytes(o.memory)) · \(o.tree.count) processes · parent exited \(o.origin.map { "· \($0)" } ?? "")",
+                             action: "Quit", run: { monitor.kill(o.root.pid) },
+                             dismiss: { monitor.dismiss("orphan:\(o.root.pid)") })
+            }
+            ForEach(monitor.alerts) { a in
+                AttentionRow(icon: "flame.fill", title: "\(a.name) is busier than usual", detail: detail(a), action: nil, run: {},
+                             dismiss: { monitor.dismiss("alert:\(a.key)") })
+            }
+        }
+    }
+
+    private func detail(_ a: Watchdog.Alert) -> String {
+        switch a.reason {
+        case .aboveUsual(let b): return "\(Fmt.cpu(a.cpu)) now · usually under \(Fmt.cpu(b.p95))"
+        case .sustainedNoHistory: return "\(Fmt.cpu(a.cpu)) for 5 min · no history yet"
+        }
+    }
+}
+
+private struct AttentionRow: View {
+    let icon: String, title: String, detail: String, action: String?
+    let run: () -> Void, dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(Color.attention)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.callout.weight(.medium)).lineLimit(1)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if let action { Button(action, action: run).controlSize(.small) }
+            Button(action: dismiss) { Image(systemName: "xmark") }
+                .buttonStyle(.borderless).foregroundStyle(.secondary).help("Ignore until it changes")
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(Color.attention.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+// MARK: Footer
+
+private struct Footer: View {
+    @State private var loginItem = LoginItem.enabled
+
+    var body: some View {
+        HStack {
+            Button("Activity Monitor") {
+                NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
+            }
+            .buttonStyle(.borderless)
+            Spacer()
+            Menu {
+                Toggle("Open at Login", isOn: Binding(get: { loginItem }, set: { LoginItem.set($0); loginItem = LoginItem.enabled }))
+                Button("Show History File") { NSWorkspace.shared.activateFileViewerSelecting([Monitor.dataDir.appendingPathComponent("history.sqlite")]) }
+                if FanControl.shared.installed { Button("Remove Fan Helper…") { FanControl.shared.uninstall() } }
+                Divider()
+                Button("Quit Lookout") { NSApp.terminate(nil) }
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        }
+        .font(.callout)
+    }
+}

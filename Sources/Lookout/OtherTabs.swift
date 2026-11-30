@@ -1,0 +1,263 @@
+import Charts
+import LookoutCore
+import SwiftUI
+
+// MARK: Memory
+
+struct MemoryTab: View {
+    @State private var monitor = Monitor.shared
+    /// App names in display order; moves only on a clear lead (10% and 20 MB).
+    @State private var appOrder = StableOrder<String>(relative: 1.1, absolute: 20)
+
+    private struct Part: Identifiable { let name: String; let bytes: UInt64; let color: Color; let note: String; var id: String { name } }
+
+    private var parts: [Part] {
+        let m = monitor.memory
+        return [
+            Part(name: "Apps", bytes: m.app, color: .blue, note: "What running apps asked for"),
+            Part(name: "Wired", bytes: m.wired, color: .orange, note: "macOS itself; can't be freed"),
+            Part(name: "Compressed", bytes: m.compressed, color: .purple, note: "Squeezed to avoid swapping"),
+            Part(name: "Cached files", bytes: m.cached, color: .gray.opacity(0.6), note: "Reused files; freed on demand"),
+            Part(name: "Free", bytes: m.free, color: .gray.opacity(0.2), note: ""),
+        ]
+    }
+
+    /// Memory by app: every helper of an app counted under the app.
+    private struct AppMemory { let name: String; let bytes: UInt64; let count: Int; let proc: Proc }
+
+    private var appGroups: [String: AppMemory] {
+        let groups: [String: [Proc]] = Dictionary(grouping: monitor.processes) { $0.appName ?? $0.name }
+        var out: [String: AppMemory] = [:]
+        for (name, procs) in groups {
+            let total = procs.reduce(UInt64(0)) { $0 + $1.memory }
+            out[name] = AppMemory(name: name, bytes: total, count: procs.count, proc: procs.max { $0.memory < $1.memory }!)
+        }
+        return out
+    }
+
+    private var byApp: [AppMemory] {
+        let groups = appGroups
+        return appOrder.ids.compactMap { groups[$0] }
+    }
+
+    private func reorder() {
+        let values = appGroups.mapValues { Double($0.bytes) / 1_048_576 }
+        var next = appOrder
+        next.update(values: values, limit: 12, frozen: false)
+        if next != appOrder { withAnimation(.easeInOut(duration: 0.3)) { appOrder = next } }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                GeometryReader { g in
+                    HStack(spacing: 1) {
+                        ForEach(parts) { part in
+                            part.color.frame(width: max(0, g.size.width * Double(part.bytes) / Double(max(monitor.memory.total, 1)) - 1))
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                }
+                .frame(height: 12)
+                Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 4) {
+                    ForEach(parts.dropLast()) { part in
+                        GridRow {
+                            Circle().fill(part.color).frame(width: 8, height: 8)
+                            Text(part.name)
+                            Text(Fmt.bytes(part.bytes)).monospacedDigit().gridColumnAlignment(.trailing)
+                            Text(part.note).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+                .font(.caption)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Pressure: \(monitor.memory.pressure.label)").font(.callout.weight(.medium))
+                        .foregroundStyle(monitor.memory.pressure == .normal ? Color.primary : Color.attention)
+                    Text(pressureNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text("Swap used: \(Fmt.bytes(monitor.memory.swapUsed))").font(.caption).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("By app").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 4)
+                    ForEach(byApp, id: \.name) { a in
+                        HStack(spacing: 8) {
+                            if let i = Icons.icon(for: a.proc) { Image(nsImage: i).resizable().frame(width: 16, height: 16) }
+                            else { Image(systemName: "terminal").frame(width: 16).foregroundStyle(.secondary) }
+                            Text(a.name).lineLimit(1)
+                            if a.count > 1 { Text("\(a.count) processes").font(.caption).foregroundStyle(.secondary) }
+                            Spacer()
+                            Text(Fmt.bytes(a.bytes)).monospacedDigit()
+                        }
+                        .font(.callout).padding(.vertical, 3)
+                    }
+                }
+            }
+            .padding(14)
+        }
+        .onAppear(perform: reorder)
+        .onChange(of: monitor.processes) { reorder() }
+    }
+
+    private var pressureNote: String {
+        switch monitor.memory.pressure {
+        case .normal: return "Full-looking memory is fine: macOS keeps it busy with caches on purpose. Pressure is what matters."
+        case .warning: return "macOS is compressing and swapping to keep up. Quitting the biggest apps below will help."
+        case .critical: return "Memory is short and the Mac will feel slow. Quit something large."
+        }
+    }
+}
+
+// MARK: Fans
+
+struct FansTab: View {
+    @State private var monitor = Monitor.shared
+    @State private var control = FanControl.shared
+    @State private var target: Double = 3500
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if monitor.fans.isEmpty {
+                    Text("This Mac has no fans.").foregroundStyle(.secondary)
+                } else {
+                    ForEach(monitor.fans) { FanRow(fan: $0, count: monitor.fans.count) }
+                    Divider()
+                    controls
+                }
+            }
+            .padding(14)
+        }
+        .onAppear {
+            if case .fixed(let r) = control.mode { target = r }
+            else if let f = monitor.fans.first { target = max(f.min, min(f.max, (f.min + f.max) / 2)) }
+        }
+    }
+
+    @ViewBuilder private var controls: some View {
+        if !control.installed {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Fan control").font(.callout.weight(.medium))
+                Text("Setting fan speed needs a small helper that runs as administrator. It's installed once and can only change fans. macOS will ask for your password.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button("Install Fan Helper…") { control.install() }.disabled(control.busy)
+            }
+        } else if let f = monitor.fans.first {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("", selection: Binding(get: { control.mode == .auto }, set: { control.set($0 ? .auto : .fixed(target)) })) {
+                    Text("Auto").tag(true)
+                    Text("Fixed speed").tag(false)
+                }
+                .pickerStyle(.segmented).labelsHidden().disabled(control.busy)
+                if control.mode == .auto {
+                    Text("macOS controls the fans, as it does by default.").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    HStack {
+                        Slider(value: $target, in: f.min...f.max, step: 100) { editing in
+                            if !editing { control.set(.fixed(target)) }
+                        }
+                        Text(Fmt.rpm(target)).monospacedDigit().frame(width: 72, alignment: .trailing)
+                    }
+                    HStack {
+                        Button("Quiet") { target = f.min; control.set(.fixed(f.min)) }
+                        Button("Medium") { target = ((f.min + f.max) / 2 / 100).rounded() * 100; control.set(.fixed(target)) }
+                        Button("Max") { target = f.max; control.set(.fixed(f.max)) }
+                    }
+                    .controlSize(.small)
+                    Text("All fans follow this speed. They go back to Auto when Lookout quits.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if control.busy { ProgressView().controlSize(.small) }
+            }
+        }
+        if let e = control.error { Text(e).font(.caption).foregroundStyle(Color.critical).textSelection(.enabled) }
+    }
+}
+
+private struct FanRow: View {
+    let fan: Fan
+    let count: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(count == 2 ? (fan.index == 0 ? "Left fan" : "Right fan") : "Fan \(fan.index + 1)").font(.callout.weight(.medium))
+                Spacer()
+                Text(fan.rpm < 1 ? "Off" : Fmt.rpm(fan.rpm)).font(.callout).monospacedDigit()
+                Text(fan.manual ? "fixed" : "auto").font(.caption).foregroundStyle(.secondary)
+            }
+            ProgressView(value: fan.level).tint(fan.manual ? Color.attention : .accentColor)
+            HStack {
+                Text(Fmt.rpm(fan.min))
+                Spacer()
+                Text(Fmt.rpm(fan.max))
+            }
+            .font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: History
+
+struct HistoryTab: View {
+    @State private var rows: [History.SystemRow] = []
+    @State private var top: [(name: String, key: String, avgCPU: Double, minutes: Int)] = []
+    @AppStorage("historyHours") private var hours = 24
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Picker("", selection: $hours) {
+                    Text("1 h").tag(1); Text("24 h").tag(24); Text("7 days").tag(168)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                if rows.count < 2 {
+                    Text("History builds up a minute at a time. Check back soon.").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Chart(rows, id: \.at) { r in
+                        LineMark(x: .value("Time", r.at), y: .value("CPU", r.cpu / Double(Monitor.shared.cores)))
+                            .interpolationMethod(.monotone)
+                    }
+                    .chartYScale(domain: 0...100)
+                    .chartYAxis { AxisMarks(values: [0, 50, 100]) { v in AxisGridLine(); AxisValueLabel { Text("\(v.as(Int.self) ?? 0)%") } } }
+                    .frame(height: 110)
+                    if rows.contains(where: { $0.temp != nil }) {
+                        Chart(rows.filter { $0.temp != nil }, id: \.at) { r in
+                            LineMark(x: .value("Time", r.at), y: .value("°C", r.temp!)).foregroundStyle(Color.attention)
+                        }
+                        .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { Text("\(v.as(Int.self) ?? 0)°") } } }
+                        .frame(height: 70)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Heaviest, on average").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 4)
+                    ForEach(top, id: \.key) { t in
+                        HStack {
+                            Text(t.name).lineLimit(1)
+                            Spacer()
+                            Text(Fmt.cpu(t.avgCPU)).monospacedDigit()
+                        }
+                        .font(.callout).padding(.vertical, 2)
+                    }
+                }
+            }
+            .padding(14)
+        }
+        .task(id: hours) { load() }
+    }
+
+    private func load() {
+        guard let h = Monitor.shared.history else { return }
+        let since = Date().addingTimeInterval(-Double(hours) * 3600)
+        h.flush()
+        let all = h.system(since: since)
+        // At most ~240 points: average minutes into buckets.
+        let step = max(1, all.count / 240)
+        rows = stride(from: 0, to: all.count, by: step).map { i in
+            let s = all[i..<min(all.count, i + step)]
+            let temps = s.compactMap(\.temp)
+            return History.SystemRow(at: s.first!.at, cpu: s.map(\.cpu).reduce(0, +) / Double(s.count),
+                                     memUsed: s.map(\.memUsed).max() ?? 0, fanRPM: s.compactMap(\.fanRPM).max(),
+                                     temp: temps.isEmpty ? nil : temps.reduce(0, +) / Double(temps.count))
+        }
+        top = h.top(since: since, limit: 10)
+    }
+}
