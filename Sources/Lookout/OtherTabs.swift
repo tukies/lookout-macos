@@ -6,8 +6,12 @@ import SwiftUI
 
 struct MemoryTab: View {
     @State private var monitor = Monitor.shared
-    /// App names in display order; moves only on a clear lead (10% and 20 MB).
+    /// App names in display order; moves only on a clear lead (10% and 20 MB), and not at
+    /// all while the pointer is over the list, so a force-quit row stays put as "Ended".
     @State private var appOrder = StableOrder<String>(relative: 1.1, absolute: 20)
+    @State private var hoveringList = false
+    @State private var hoveredRow: String?
+    @State private var lastSeen: [String: AppMemory] = [:]
 
     private struct Part: Identifiable { let name: String; let bytes: UInt64; let color: Color; let note: String; var id: String { name } }
 
@@ -23,28 +27,34 @@ struct MemoryTab: View {
     }
 
     /// Memory by app: every helper of an app counted under the app.
-    private struct AppMemory { let name: String; let bytes: UInt64; let count: Int; let proc: Proc }
+    private struct AppMemory {
+        let name: String; let bytes: UInt64; let count: Int; let proc: Proc
+        /// Your own processes in the group: the ones a click can force quit.
+        let killable: [Int32]
+    }
 
     private var appGroups: [String: AppMemory] {
         let groups: [String: [Proc]] = Dictionary(grouping: monitor.processes) { $0.appName ?? $0.name }
         var out: [String: AppMemory] = [:]
         for (name, procs) in groups {
             let total = procs.reduce(UInt64(0)) { $0 + $1.memory }
-            out[name] = AppMemory(name: name, bytes: total, count: procs.count, proc: procs.max { $0.memory < $1.memory }!)
+            let mine = procs.filter { $0.uid == getuid() && $0.pid != getpid() }.map(\.pid)
+            out[name] = AppMemory(name: name, bytes: total, count: procs.count, proc: procs.max { $0.memory < $1.memory }!, killable: mine)
         }
         return out
     }
 
-    private var byApp: [AppMemory] {
+    private var byApp: [(app: AppMemory, ended: Bool)] {
         let groups = appGroups
-        return appOrder.ids.compactMap { groups[$0] }
+        return appOrder.ids.compactMap { name in groups[name].map { ($0, false) } ?? lastSeen[name].map { ($0, true) } }
     }
 
     private func reorder() {
-        let values = appGroups.mapValues { Double($0.bytes) / 1_048_576 }
+        let groups = appGroups
         var next = appOrder
-        next.update(values: values, limit: 12, frozen: false)
+        next.update(values: groups.mapValues { Double($0.bytes) / 1_048_576 }, limit: 12, frozen: hoveringList)
         if next != appOrder { withAnimation(.easeInOut(duration: 0.3)) { appOrder = next } }
+        lastSeen = Dictionary(uniqueKeysWithValues: appOrder.ids.compactMap { n in (groups[n] ?? lastSeen[n]).map { (n, $0) } })
     }
 
     var body: some View {
@@ -78,23 +88,54 @@ struct MemoryTab: View {
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     Text("By app").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 4)
-                    ForEach(byApp, id: \.name) { a in
-                        HStack(spacing: 8) {
-                            if let i = Icons.icon(for: a.proc) { Image(nsImage: i).resizable().frame(width: 16, height: 16) }
-                            else { Image(systemName: "terminal").frame(width: 16).foregroundStyle(.secondary) }
-                            Text(a.name).lineLimit(1)
-                            if a.count > 1 { Text("\(a.count) processes").font(.caption).foregroundStyle(.secondary) }
-                            Spacer()
-                            Text(Fmt.bytes(a.bytes)).monospacedDigit()
-                        }
-                        .font(.callout).padding(.vertical, 3)
+                    ForEach(byApp, id: \.app.name) { row in
+                        AppRow(app: row.app, ended: row.ended, hovered: hoveredRow == row.app.name)
+                            .onHover { inside in hoveredRow = inside ? row.app.name : (hoveredRow == row.app.name ? nil : hoveredRow) }
                     }
                 }
+                .onHover { hoveringList = $0 }
             }
             .padding(14)
         }
         .onAppear(perform: reorder)
+        .onDisappear { hoveringList = false; hoveredRow = nil }
         .onChange(of: monitor.processes) { reorder() }
+        .onChange(of: hoveringList) { if !hoveringList { reorder() } }
+    }
+
+    /// One app's memory. Hover shows a force-quit button: one click ends every process of
+    /// yours in the group, at once (SIGKILL), with no dialog.
+    private struct AppRow: View {
+        let app: AppMemory
+        let ended: Bool
+        let hovered: Bool
+
+        var body: some View {
+            HStack(spacing: 8) {
+                if let i = Icons.icon(for: app.proc) { Image(nsImage: i).resizable().frame(width: 16, height: 16) }
+                else { Image(systemName: "terminal").frame(width: 16).foregroundStyle(.secondary) }
+                Text(app.name).lineLimit(1)
+                if app.count > 1 && !ended { Text("\(app.count) processes").font(.caption).foregroundStyle(.secondary) }
+                Spacer()
+                if ended {
+                    Text("Ended").foregroundStyle(.secondary)
+                } else {
+                    if hovered && !app.killable.isEmpty {
+                        Button { Monitor.shared.forceQuit(app.killable) } label: {
+                            Image(systemName: "xmark.circle.fill").font(.body).foregroundStyle(Color.critical)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(app.killable.count == 1 ? "Force quit \(app.name)"
+                              : "Force quit \(app.name) (\(app.killable.count) processes). Unsaved work is lost.")
+                    }
+                    Text(Fmt.bytes(app.bytes)).monospacedDigit()
+                }
+            }
+            .font(.callout).padding(.vertical, 3).padding(.horizontal, 4)
+            .background(hovered && !ended ? Color.primary.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .opacity(ended ? 0.45 : 1)
+            .contentShape(Rectangle())
+        }
     }
 
     private var pressureNote: String {

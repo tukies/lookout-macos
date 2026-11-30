@@ -24,7 +24,8 @@ Needs macOS 14 or later, Apple silicon or Intel.
   week, once it has 4 hours of history. Before that, only a process holding 90% or more
   for 5 minutes is flagged.
 - **Memory**: apps, wired, compressed and cached memory, pressure, swap, and memory by app
-  (every helper counted under its app).
+  (every helper counted under its app). Hover an app and click ✕ to force quit all of its
+  processes at once.
 - **Fans**: speed, minimum and maximum of each fan, CPU and GPU temperature. Auto, or one fixed
   speed for all fans (Quiet, Medium, Max or a slider).
 - **History**: CPU and temperature over 1 h, 24 h or 7 days, and the heaviest executables.

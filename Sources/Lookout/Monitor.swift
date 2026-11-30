@@ -145,6 +145,12 @@ final class Monitor {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { Monitor.shared.lastOrphanScan = .distantPast; Monitor.shared.tick() }
     }
 
+    /// SIGKILL to each pid at once; then sample soon so the list shows the result.
+    func forceQuit(_ pids: [Int32]) {
+        for pid in pids where pid != getpid() { _ = sampler.kill(pid, force: true) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { Monitor.shared.tick() }
+    }
+
     func dismiss(_ id: String) {
         dismissed.insert(id)
         orphans.removeAll { "orphan:\($0.root.pid)" == id }
