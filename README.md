@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tukies/lookout-macos/releases/latest"><img src="https://img.shields.io/github/v/release/tukies/lookout-macos?label=release&color=34c759" alt="Latest release"></a>
+  <a href="https://github.com/tukies/lookout-macos/releases/latest"><img src="https://img.shields.io/github/v/release/tukies/lookout-macos?label=release&color=34c759&cacheSeconds=3600" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-111?logo=apple" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Apple%20silicon%20%2B%20Intel-universal-555" alt="Universal">
   <img src="https://img.shields.io/badge/notarized-Developer%20ID-0a84ff" alt="Notarized">
