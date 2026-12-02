@@ -271,10 +271,10 @@ private struct Footer: View {
 
     var body: some View {
         HStack {
-            Button("Activity Monitor") {
+            FooterLink(title: "Activity Monitor", icon: "arrow.up.forward") {
                 NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
             }
-            .buttonStyle(.borderless)
+            .help("Open Activity Monitor")
             Spacer()
             Menu {
                 Toggle("Open at Login", isOn: Binding(get: { loginItem }, set: { LoginItem.set($0); loginItem = LoginItem.enabled }))
@@ -285,8 +285,29 @@ private struct Footer: View {
             } label: {
                 Image(systemName: "gearshape")
             }
+            .help("Settings")
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         }
         .font(.callout)
+    }
+}
+
+/// A quiet text button that brightens on hover, like the links at the foot of system menus.
+private struct FooterLink: View {
+    let title: String, icon: String
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Text(title)
+                Image(systemName: icon).font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(hover ? Color.primary : Color.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
     }
 }
