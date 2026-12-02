@@ -305,6 +305,14 @@ struct HistoryTab: View {
         .onAppear { load() }
         .onChange(of: hours) { load() }
         .onChange(of: monitor.panelOpen) { if monitor.panelOpen { load() } }
+        // History grows a minute at a time: follow it while the panel is open, and only then.
+        .task(id: monitor.panelOpen) {
+            guard monitor.panelOpen else { return }
+            while true {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                load()
+            }
+        }
     }
 
     private func load() {
