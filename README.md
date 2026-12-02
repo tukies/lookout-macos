@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/icon.png?v=0.7.0" width="128" height="128" alt="Lookout icon: a blue radar sweep that has caught one orange blip">
+  <img src="docs/images/v0.7/icon.png" width="128" height="128" alt="Lookout icon: a blue radar sweep that has caught one orange blip">
 </p>
 
 <h1 align="center">Lookout</h1>
@@ -28,8 +28,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/processes-dark.png?v=0.7.0">
-    <img src="docs/images/processes-light.png?v=0.7.0" width="460" alt="Lookout's Processes tab: an abandoned headless Chrome at 383% CPU flagged with a Quit button, mds_stores busier than usual, and processes grouped under their parents">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.7/processes-dark.png">
+    <img src="docs/images/v0.7/processes-light.png" width="460" alt="Lookout's Processes tab: an abandoned headless Chrome at 383% CPU flagged with a Quit button, mds_stores busier than usual, and processes grouped under their parents">
   </picture>
 </p>
 
@@ -52,22 +52,22 @@ And it does all of this while barely registering in its own list.
   <tr>
     <td width="33%" align="center">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/memory-dark.png?v=0.7.0">
-        <img src="docs/images/memory-light.png?v=0.7.0" alt="Memory tab: apps, wired, compressed and cached memory, pressure, and memory by app">
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.7/memory-dark.png">
+        <img src="docs/images/v0.7/memory-light.png" alt="Memory tab: apps, wired, compressed and cached memory, pressure, and memory by app">
       </picture>
       <b>Memory</b>
     </td>
     <td width="33%" align="center">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/fans-dark.png?v=0.7.0">
-        <img src="docs/images/fans-light.png?v=0.7.0" alt="Fans tab: both fans at a fixed 3,600 rpm, with Auto, Quiet, Medium and Max">
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.7/fans-dark.png">
+        <img src="docs/images/v0.7/fans-light.png" alt="Fans tab: both fans at a fixed 3,600 rpm, with Auto, Quiet, Medium and Max">
       </picture>
       <b>Fans</b>
     </td>
     <td width="33%" align="center">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/history-dark.png?v=0.7.0">
-        <img src="docs/images/history-light.png?v=0.7.0" alt="History tab: CPU and temperature over 24 hours and the heaviest programs">
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.7/history-dark.png">
+        <img src="docs/images/v0.7/history-light.png" alt="History tab: CPU and temperature over 24 hours and the heaviest programs">
       </picture>
       <b>History</b>
     </td>
