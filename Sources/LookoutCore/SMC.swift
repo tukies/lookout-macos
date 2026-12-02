@@ -94,6 +94,9 @@ public final class SMC: @unchecked Sendable {
         case "flt " where b.count >= 4:
             let v = b.withUnsafeBytes { $0.loadUnaligned(as: Float.self) }
             return v.isFinite ? .float(Double(v)) : .raw(b)
+        case "sp78" where b.count >= 2:
+            // Signed fixed point, 7 integer bits and 8 fraction bits, big endian (Intel temperatures).
+            return .float(Double(Int16(bitPattern: UInt16(b[0]) << 8 | UInt16(b[1]))) / 256)
         case "fpe2" where b.count >= 2:
             // Unsigned fixed point, 14 integer bits and 2 fraction bits, big endian (Intel fans).
             return .float(Double(UInt16(b[0]) << 8 | UInt16(b[1])) / 4)

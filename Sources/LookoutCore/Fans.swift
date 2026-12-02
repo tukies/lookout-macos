@@ -91,16 +91,26 @@ public enum Fans {
 }
 
 /// Hottest CPU and GPU sensor, in °C. Apple silicon names its core sensors Tp…/Te… (CPU)
-/// and Tg… (GPU); the list is found once, then only those keys are read.
+/// and Tg… (GPU); Intel Macs use TC… and TG…, where Tp… is the power supply. The list is
+/// found once, then only those keys are read.
 public final class Temperatures: @unchecked Sendable {
     private let smc: SMC
     private let cpuKeys: [String], gpuKeys: [String]
 
     public init(smc: SMC) {
         self.smc = smc
-        let keys = smc.allKeys()
-        cpuKeys = keys.filter { $0.hasPrefix("Tp") || $0.hasPrefix("Te") }
-        gpuKeys = keys.filter { $0.hasPrefix("Tg") }
+        #if arch(arm64)
+        (cpuKeys, gpuKeys) = Self.sensors(in: smc.allKeys(), appleSilicon: true)
+        #else
+        (cpuKeys, gpuKeys) = Self.sensors(in: smc.allKeys(), appleSilicon: false)
+        #endif
+    }
+
+    /// Chosen by architecture, not by which keys exist: Apple silicon also has TC… keys.
+    static func sensors(in keys: [String], appleSilicon: Bool) -> (cpu: [String], gpu: [String]) {
+        appleSilicon
+            ? (keys.filter { $0.hasPrefix("Tp") || $0.hasPrefix("Te") }, keys.filter { $0.hasPrefix("Tg") })
+            : (keys.filter { $0.hasPrefix("TC") }, keys.filter { $0.hasPrefix("TG") })
     }
 
     public var available: Bool { !cpuKeys.isEmpty }

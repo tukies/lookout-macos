@@ -110,6 +110,18 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(SMC.decode(type: "flt ", bytes: [0x00, 0xd0, 0x10, 0x45]), .float(2317))
         XCTAssertEqual(SMC.decode(type: "ui8 ", bytes: [3]), .uint(3))
         XCTAssertEqual(SMC.decode(type: "fpe2", bytes: [0x17, 0x70]), .float(1500))
+        XCTAssertEqual(SMC.decode(type: "sp78", bytes: [0x3a, 0x80]), .float(58.5))
+        XCTAssertEqual(SMC.decode(type: "sp78", bytes: [0xff, 0x00]), .float(-1))
+    }
+
+    func testTemperatureSensorsByArchitecture() {
+        let keys = ["Tp01", "Te05", "Tg0f", "TC0P", "TC0D", "TG0P", "Tp0P", "TB0T"]
+        let arm = Temperatures.sensors(in: keys, appleSilicon: true)
+        XCTAssertEqual(arm.cpu, ["Tp01", "Te05", "Tp0P"])
+        XCTAssertEqual(arm.gpu, ["Tg0f"])
+        let intel = Temperatures.sensors(in: keys, appleSilicon: false)
+        XCTAssertEqual(intel.cpu, ["TC0P", "TC0D"])
+        XCTAssertEqual(intel.gpu, ["TG0P"])
     }
 
     func testMemoryAndFansRead() {
