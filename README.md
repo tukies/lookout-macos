@@ -125,7 +125,7 @@ closed, once settled:
 
 ## Install
 
-1. Download **Lookout-0.6.1.dmg** from [Releases](https://github.com/tukies/lookout-macos/releases/latest).
+1. Download **Lookout-0.6.2.dmg** from [Releases](https://github.com/tukies/lookout-macos/releases/latest).
 2. Open it and drag **Lookout** onto **Applications**.
 3. Open Lookout. It lives in the menu bar, with no Dock icon.
 
@@ -184,7 +184,7 @@ scripts/build-app.sh --install    # builds build/Lookout.app, copies it to ~/App
 ```bash
 LOOKOUT_SIGN_ID="Developer ID Application: Your Name (TEAMID)" \
 LOOKOUT_NOTARY_PROFILE=lookout-notary \
-scripts/release.sh 0.6.1
+scripts/release.sh 0.6.2
 ```
 
 Runs the tests, builds a universal app, signs it and the fan helper with the hardened runtime,
