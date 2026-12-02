@@ -222,7 +222,7 @@ private struct ProcessRow: View {
                         }
                         if orphan != nil { Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(Color.attention).help("Its parent has exited") }
                     }
-                    if let line = subtitle(note) { Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    if !(expanded && !item.ended), let line = subtitle(note) { Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: 6)
                 if item.ended {
@@ -256,68 +256,144 @@ private struct ProcessRow: View {
     }
 }
 
+/// What an open row adds: a verdict, three lines of facts, where it lives, and what you
+/// can do. Figures the row already shows are not repeated; the command line waits
+/// behind a disclosure.
 private struct Detail: View {
     let p: Proc
     let group: RowItem?
     let note: Explanation?
     let orphan: Orphan?
     @State private var monitor = Monitor.shared
+    @State private var showCommand = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 9) {
             if let note {
-                Text(note.what).font(.caption).fixedSize(horizontal: false, vertical: true)
-                Text(note.verdict.rawValue).font(.caption.weight(.medium)).foregroundStyle(note.verdict == .keep ? Color.attention : .secondary)
-            }
-            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 3) {
-                if let g = group {
-                    row("This process", "\(Fmt.cpu(p.cpu)) CPU · \(Fmt.bytes(p.memory))")
-                    row("Whole group", "\(Fmt.cpu(g.cpu)) CPU · \(Fmt.bytes(g.memory)) · \(g.count) processes")
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    VerdictTag(verdict: note.verdict)
+                    Text(note.what).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                row("Usual CPU", usual)
-                row("Running for", Fmt.ago(p.started))
-                row("Parent", parent)
-                row("PID", "\(p.pid)\(p.uid == 0 ? " · root" : p.uid != getuid() ? " · another user" : "")")
-                if !p.path.isEmpty { row("Path", p.path) }
-                if let a = monitor.args[p.pid], a.count > 1 { row("Arguments", a.dropFirst().joined(separator: " ")) }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                // A group's row shows its totals; here, the process on its own.
+                if group != nil { fact([("On its own", "\(Fmt.cpu(p.cpu)) CPU · \(Fmt.bytes(p.memory))")]).lineLimit(1) }
+                usualLine.lineLimit(1).truncationMode(.tail)
+                fact([("Running", Fmt.ago(p.started)), parent, ("PID", pid)]).lineLimit(1).truncationMode(.tail)
             }
             .font(.caption)
-            if p.uid == getuid() {
-                HStack {
-                    if monitor.canQuit(p) {
-                        Button("Quit") { monitor.kill(p) }
-                        Button("Force Quit") { monitor.kill(p, force: true) }
-                    } else if p.isSessionCritical {
-                        Text("Quitting this logs you out.").foregroundStyle(.secondary)
+            .textSelection(.enabled)
+            if !p.path.isEmpty || command != nil { location }
+            actions
+        }
+    }
+
+    // MARK: Facts
+
+    /// "Key value · Key value": keys quiet, values plain, one line.
+    private func fact(_ pairs: [(String, String)]) -> Text {
+        pairs.enumerated().reduce(Text("")) { line, e in
+            line + (e.offset > 0 ? Text("  ·  ").foregroundStyle(.tertiary) : Text(""))
+                 + Text(e.element.0 + " ").foregroundStyle(.secondary) + Text(e.element.1)
+        }
+    }
+
+    /// Its usual CPU, turned orange with "above usual" when it is running well over it now,
+    /// by the same measure the alerts use.
+    private var usualLine: Text {
+        guard let b = monitor.baseline(p), b.minutes >= 30 else { return fact([("Usually", "not known yet")]) }
+        let span = b.minutes < 60 ? "\(b.minutes) min" : b.minutes < 2880 ? "\(b.minutes / 60) h" : "\(b.minutes / 1440) days"
+        let above = Watchdog.threshold(b).map { p.cpu >= $0 } ?? false
+        let value = Text("\(Fmt.cpu(b.median)), at most \(Fmt.cpu(b.p95))") + (above ? Text(", above usual now") : Text(""))
+        return (Text("Usually ").foregroundStyle(.secondary) + value.foregroundStyle(above ? Color.attention : .primary)
+                + Text("  ·  ").foregroundStyle(.tertiary) + Text("History ").foregroundStyle(.secondary) + Text(span))
+    }
+
+    private var parent: (String, String) {
+        if p.ppid == 1 { return orphan != nil ? ("Parent", "exited") : ("Started by", "launchd") }
+        return ("Started by", monitor.processes.first { $0.pid == p.ppid }?.name ?? "pid \(p.ppid)")
+    }
+
+    private var pid: String { "\(p.pid)\(p.uid == 0 ? " (root)" : p.uid != getuid() ? " (another user)" : "")" }
+
+    private var command: String? {
+        guard let a = monitor.args[p.pid], a.count > 1 else { return nil }
+        return a.joined(separator: " ")
+    }
+
+    // MARK: Where it lives
+
+    private var location: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !p.path.isEmpty {
+                HStack(spacing: 4) {
+                    Text(p.path).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(p.path)
+                    Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p.path)]) } label: {
+                        Image(systemName: "folder").font(.system(size: 11))
                     }
-                    if let o = orphan, o.root.pid != p.pid { Button("Quit Whole Tree") { monitor.quit(o) } }
-                    Spacer()
-                    if !p.path.isEmpty {
-                        Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p.path)]) } label: { Image(systemName: "folder") }
-                            .help("Show in Finder")
-                    }
+                    .buttonStyle(.borderless).help("Show in Finder")
                 }
-                .controlSize(.small)
+            }
+            if let command {
+                Button { withAnimation(.easeOut(duration: 0.15)) { showCommand.toggle() } } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                            .rotationEffect(.degrees(showCommand ? 90 : 0))
+                        Text("Command line")
+                    }
+                    .font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if showCommand {
+                    Text(command).font(.caption.monospaced()).textSelection(.enabled).lineLimit(8)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 8).padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
             }
         }
     }
 
-    private var usual: String {
-        guard let b = monitor.baseline(p), b.minutes >= 30 else { return "not enough history yet" }
-        let span = b.minutes < 60 ? "\(b.minutes) min" : "\(b.minutes / 60) h"
-        return "\(Fmt.cpu(b.median)) typical, \(Fmt.cpu(b.p95)) at most (\(span) of activity)"
-    }
+    // MARK: Actions
 
-    private var parent: String {
-        if p.ppid == 1 { return orphan != nil ? "exited (now launchd)" : "launchd" }
-        return monitor.processes.first { $0.pid == p.ppid }.map { "\($0.name) (\($0.pid))" } ?? "\(p.ppid)"
-    }
-
-    private func row(_ k: String, _ v: String) -> some View {
-        GridRow {
-            Text(k).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
-            Text(v).lineLimit(3).truncationMode(.middle).textSelection(.enabled)
+    @ViewBuilder private var actions: some View {
+        if p.uid == getuid() && monitor.canQuit(p) {
+            HStack(spacing: 6) {
+                Button("Quit") { monitor.kill(p) }
+                Button("Force Quit") { monitor.kill(p, force: true) }.help("Ends it at once. Unsaved work is lost.")
+                if let o = orphan, o.root.pid != p.pid { Button("Quit Whole Tree") { monitor.quit(o) } }
+            }
+            .controlSize(.small)
+        } else {
+            // Say why there is no Quit, rather than leaving a gap.
+            Text(p.isSessionCritical ? "Quitting this would log you out, so Lookout won't."
+                 : p.uid == 0 ? "Runs as root, so only macOS can quit it."
+                 : p.uid != getuid() ? "Belongs to another user." : "This is Lookout.")
+                .font(.caption).foregroundStyle(.tertiary)
         }
+    }
+}
+
+/// The verdict as a small coloured tag: how much to worry before reading the sentence.
+private struct VerdictTag: View {
+    let verdict: Explanation.Verdict
+
+    private var color: Color {
+        switch verdict {
+        case .keep: return .attention
+        case .safe: return .green
+        case .wait: return .blue
+        case .yours: return .secondary
+        }
+    }
+
+    var body: some View {
+        Text(verdict.rawValue).font(.caption2.weight(.semibold)).foregroundStyle(color)
+            .padding(.horizontal, 6).padding(.vertical, 1.5)
+            .background(color.opacity(0.13), in: Capsule())
+            .fixedSize()
     }
 }
 
