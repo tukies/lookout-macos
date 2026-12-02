@@ -15,6 +15,7 @@
   <img src="https://img.shields.io/badge/Apple%20silicon%20%2B%20Intel-universal-555" alt="Universal">
   <img src="https://img.shields.io/badge/notarized-Developer%20ID-0a84ff" alt="Notarized">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache 2.0"></a>
+  <a href="https://buymeacoffee.com/tukie"><img src="https://img.shields.io/badge/Buy%20Me%20A%20Coffee-ffdd00?logo=buymeacoffee&logoColor=black" alt="Buy Me A Coffee"></a>
 </p>
 
 <p align="center">
@@ -190,6 +191,11 @@ Runs the tests, builds a universal app, signs it and the fan helper with the har
 wraps it in a drag-to-Applications disk image, notarizes and staples it, and writes
 `dist/Lookout-<version>.dmg` with its SHA-256. Create the notary profile once with
 `xcrun notarytool store-credentials lookout-notary`.
+
+## Support
+
+Lookout is free. If it spared you roaring fans or a drained battery, you can
+[buy me a coffee](https://buymeacoffee.com/tukie).
 
 ## License
 
