@@ -8,6 +8,9 @@ enum Tab: String, CaseIterable, Identifiable {
 }
 
 struct PanelView: View {
+    /// Fixed: summary, tab picker and footer plus a 380pt tab area when no banner shows.
+    static let height: CGFloat = 517
+
     @State private var monitor = Monitor.shared
     @AppStorage("tab") private var tab: Tab = .processes
 
@@ -32,11 +35,15 @@ struct PanelView: View {
                 case .history: HistoryTab()
                 }
             }
-            .frame(height: 380)
+            // The tab area takes whatever the banner leaves: the panel itself never changes
+            // height. A MenuBarExtra window that resizes while open keeps a stale strip of
+            // glass above the content and clips the footer below it.
+            .frame(maxHeight: .infinity)
+            .layoutPriority(-1)
             Divider()
             Footer().padding(.horizontal, 14).padding(.vertical, 8)
         }
-        .frame(width: 400)
+        .frame(width: 400, height: Self.height)
         .onAppear { monitor.panelOpen = true }
         .onDisappear { monitor.panelOpen = false }
     }
