@@ -43,21 +43,27 @@ struct ProcessesTab: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                TextField("Filter", text: $query).textFieldStyle(.roundedBorder).controlSize(.small)
-                Image(systemName: "pause.fill").font(.caption2).foregroundStyle(.secondary)
-                    .opacity(frozen ? 1 : 0)
-                    .help("Order is paused while the pointer is over the list")
-                Toggle(isOn: $grouped) { Image(systemName: "list.bullet.indent") }
-                    .toggleStyle(.button).controlSize(.small)
-                    .help(grouped ? "Grouped under parent processes" : "Flat list")
-                Picker("", selection: $byMemory) {
-                    Text("CPU").tag(false)
-                    Text("Memory").tag(true)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
+            HStack(spacing: 6) {
+                SearchField(text: $query, prompt: "Filter processes")
+                IconToggle(isOn: $grouped, icon: "list.bullet.indent",
+                           help: grouped ? "Grouped under parent processes. Click for a flat list." : "Flat list. Click to group under parent processes.")
             }
-            .padding(.horizontal, 14).padding(.vertical, 8)
+            .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)
+            // Column headers sort, as in Activity Monitor; the left side says what the list is doing.
+            HStack(spacing: 6) {
+                Group {
+                    if frozen {
+                        Label("Order paused", systemImage: "pause.fill").help("Rows hold still while the pointer is over the list")
+                    } else {
+                        Text(query.isEmpty ? "\(monitor.processes.count) processes" : "\(items.count) matching")
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary).labelStyle(.titleAndIcon)
+                Spacer()
+                SortHeader(title: "CPU", active: !byMemory) { byMemory = false }.frame(width: 52, alignment: .trailing)
+                SortHeader(title: "Memory", active: byMemory) { byMemory = true }.frame(width: 62, alignment: .trailing)
+            }
+            .padding(.leading, 16).padding(.trailing, 14).padding(.bottom, 4)
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(items) { item in
@@ -168,8 +174,22 @@ private struct ProcessRow: View {
     let toggle: () -> Void
     let toggleOpen: () -> Void
     @State private var monitor = Monitor.shared
+    @State private var hover = false
 
     private var p: Proc { item.proc }
+
+    /// Under its app, "Google Chrome Helper (GPU)" says no more than "Helper (GPU)".
+    private var displayName: String {
+        guard item.depth > 0, let app = p.appName, p.name.hasPrefix(app + " ") else { return p.name }
+        return String(p.name.dropFirst(app.count + 1))
+    }
+
+    /// "Part of Google Chrome." under Google Chrome repeats the row above it.
+    private func subtitle(_ note: Explanation?) -> String? {
+        guard let note else { return nil }
+        if item.depth > 0, let app = p.appName, note.what == "Part of \(app)." { return nil }
+        return note.what
+    }
 
     var body: some View {
         let note = monitor.explanation(p)
@@ -193,7 +213,7 @@ private struct ProcessRow: View {
                 icon.frame(width: 20, height: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
-                        Text(p.name).font(.callout).lineLimit(1).truncationMode(.middle)
+                        Text(displayName).font(.callout).lineLimit(1).truncationMode(.middle).help(p.name)
                         if item.hasChildren && !open {
                             Text("\(item.count)").font(.caption2.weight(.medium)).monospacedDigit().foregroundStyle(.secondary)
                                 .padding(.horizontal, 5).padding(.vertical, 1)
@@ -202,7 +222,7 @@ private struct ProcessRow: View {
                         }
                         if orphan != nil { Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(Color.attention).help("Its parent has exited") }
                     }
-                    if let note { Text(note.what).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    if let line = subtitle(note) { Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: 6)
                 if item.ended {
@@ -223,7 +243,8 @@ private struct ProcessRow: View {
                     .padding(.leading, 56 + Double(item.depth) * 16).padding(.trailing, 6).padding(.bottom, 8)
             }
         }
-        .background(expanded ? Color.primary.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .background(Color.primary.opacity(expanded ? 0.06 : hover ? 0.035 : 0), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .onHover { hover = $0 }
         .opacity(item.ended ? 0.45 : 1)
     }
 
@@ -297,5 +318,74 @@ private struct Detail: View {
             Text(k).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
             Text(v).lineLimit(3).truncationMode(.middle).textSelection(.enabled)
         }
+    }
+}
+
+// MARK: Controls
+
+/// A filter field drawn like the system's toolbar search: a soft well, a magnifier, a
+/// clear button once there is text, and the accent ring while focused.
+struct SearchField: View {
+    @Binding var text: String
+    let prompt: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            TextField(prompt, text: $text).textFieldStyle(.plain).font(.callout).focused($focused)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 11)) }
+                    .buttonStyle(.plain).foregroundStyle(.tertiary).help("Clear")
+            }
+        }
+        .padding(.horizontal, 7).frame(height: 24)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .strokeBorder(Color.accentColor.opacity(focused ? 0.6 : 0), lineWidth: 2))
+        .animation(.easeOut(duration: 0.15), value: focused)
+    }
+}
+
+/// An icon button that stays lit while on.
+struct IconToggle: View {
+    @Binding var isOn: Bool
+    let icon: String, help: String
+    @State private var hover = false
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            Image(systemName: icon).font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isOn ? Color.accentColor : Color.secondary)
+                .frame(width: 28, height: 24)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isOn ? Color.accentColor.opacity(0.15) : Color.primary.opacity(hover ? 0.1 : 0.06)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hover = $0 }
+        .help(help).accessibilityLabel("Group by parent").accessibilityValue(isOn ? "On" : "Off")
+    }
+}
+
+/// A column title that sorts the list by that column.
+private struct SortHeader: View {
+    let title: String, active: Bool
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 2) {
+                Text(title)
+                // Only the sorted column carries the chevron, so every title ends flush with its figures.
+                if active { Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold)) }
+            }
+            .font(.caption.weight(active ? .semibold : .regular))
+            .foregroundStyle(active || hover ? Color.primary : Color.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hover = $0 }
+        .help("Sort by \(title)")
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
