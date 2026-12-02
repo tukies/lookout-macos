@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/icon.png" width="128" height="128" alt="Lookout icon: a radar that has caught one amber blip">
+  <img src="docs/images/icon.png" width="128" height="128" alt="Lookout icon: a blue radar sweep that has caught one orange blip">
 </p>
 
 <h1 align="center">Lookout</h1>

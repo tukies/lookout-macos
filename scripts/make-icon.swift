@@ -1,5 +1,7 @@
-// Writes Resources/AppIcon.icon, an Icon Composer icon: a radar sweeping over quiet green
-// blips and one amber blip it has just caught. Run from the repo root:
+// Writes Resources/AppIcon.icon, an Icon Composer icon: a radar sweeping over quiet blips
+// and one orange blip it has just caught. It speaks the panel's colour language: neutral
+// for normal, system blue for the accent (the sweep, drawn like the History charts' soft
+// fill), and system orange only for the one thing that needs a look. Run from the repo root:
 //   swift scripts/make-icon.swift
 // scripts/build-app.sh and scripts/release.sh compile it with actool.
 import AppKit
@@ -33,28 +35,26 @@ func write(_ name: String, _ text: String) {
     try! text.write(to: assets.appendingPathComponent(name), atomically: true, encoding: .utf8)
 }
 
-// Rings and crosshair: thin, quiet.
+// Rings: thin and quiet, like the panel's guides. No crosshair: it only adds noise when small.
 write("rings.svg", svg(
-    rings.map { "<circle cx=\"512\" cy=\"512\" r=\"\($0)\" fill=\"none\" stroke=\"#FFFFFF\" stroke-opacity=\"0.2\" stroke-width=\"10\"/>" }.joined(separator: "\n")
-    + "\n<line x1=\"112\" y1=\"512\" x2=\"912\" y2=\"512\" stroke=\"#FFFFFF\" stroke-opacity=\"0.08\" stroke-width=\"6\"/>"
-    + "\n<line x1=\"512\" y1=\"112\" x2=\"512\" y2=\"912\" stroke=\"#FFFFFF\" stroke-opacity=\"0.08\" stroke-width=\"6\"/>"))
+    rings.map { "<circle cx=\"512\" cy=\"512\" r=\"\($0)\" fill=\"none\" stroke=\"#FFFFFF\" stroke-opacity=\"0.16\" stroke-width=\"9\"/>" }.joined(separator: "\n")))
 
 // Leading edge of the sweep.
 let e = point(rings.last!, edge)
-write("edge.svg", svg("<line x1=\"512\" y1=\"512\" x2=\"\(e.x)\" y2=\"\(e.y)\" stroke=\"#6FF2C2\" stroke-width=\"14\" stroke-linecap=\"round\"/>"))
+write("edge.svg", svg("<line x1=\"512\" y1=\"512\" x2=\"\(e.x)\" y2=\"\(e.y)\" stroke=\"#6CB8FF\" stroke-width=\"14\" stroke-linecap=\"round\"/>"))
 
-// Quiet blips: everything normal.
+// Quiet blips: everything normal, so neutral, as the panel's meters are.
 write("dots.svg", svg(dots.map { d in
     let p = point(d.r, d.deg)
-    return "<circle cx=\"\(p.x)\" cy=\"\(p.y)\" r=\"17\" fill=\"#6FF2C2\" fill-opacity=\"0.75\"/>"
+    return "<circle cx=\"\(p.x)\" cy=\"\(p.y)\" r=\"17\" fill=\"#FFFFFF\" fill-opacity=\"0.55\"/>"
 }.joined(separator: "\n")))
 
-// The one it caught.
+// The one it caught, in system orange: Lookout's one colour for "needs a look".
 let b = point(blip.r, blip.deg)
-write("blip.svg", svg("<circle cx=\"\(b.x)\" cy=\"\(b.y)\" r=\"58\" fill=\"#FFB224\"/>"))
+write("blip.svg", svg("<circle cx=\"\(b.x)\" cy=\"\(b.y)\" r=\"58\" fill=\"#FF9F0A\"/>"))
 // A soft glow behind it, in the radar group, so it reads as "found something".
 write("halo.svg", svg("""
-<defs><radialGradient id="g"><stop offset="0" stop-color="#FFB224" stop-opacity="0.45"/><stop offset="1" stop-color="#FFB224" stop-opacity="0"/></radialGradient></defs>
+<defs><radialGradient id="g"><stop offset="0" stop-color="#FF9F0A" stop-opacity="0.4"/><stop offset="1" stop-color="#FF9F0A" stop-opacity="0"/></radialGradient></defs>
 <circle cx="\(b.x)" cy="\(b.y)" r="130" fill="url(#g)"/>
 """))
 write("hub.svg", svg("<circle cx=\"512\" cy=\"512\" r=\"22\" fill=\"#FFFFFF\"/>"))
@@ -72,8 +72,10 @@ for i in 0..<steps {
     let t = Double(i) / Double(steps)
     let a0 = (edge + t * trail) * .pi / 180
     let a1 = (edge + (t + 1 / Double(steps)) * trail + 0.2) * .pi / 180
-    let alpha = 0.6 * pow(1 - t, 1.7)
-    ctx.setFillColor(NSColor(srgbRed: 0.44, green: 0.95, blue: 0.76, alpha: alpha).cgColor)
+    let alpha = 0.72 * pow(1 - t, 1.6)
+    // System blue, lifted a little so it holds its light on graphite, fading like the soft
+    // fill under the History charts.
+    ctx.setFillColor(NSColor(srgbRed: 0.16, green: 0.58, blue: 1.0, alpha: alpha).cgColor)
     ctx.move(to: CGPoint(x: c, y: c))
     ctx.addArc(center: CGPoint(x: c, y: c), radius: rings.last!, startAngle: a0, endAngle: a1, clockwise: false)
     ctx.closePath()
@@ -82,14 +84,15 @@ for i in 0..<steps {
 NSGraphicsContext.restoreGraphicsState()
 try! rep.representation(using: .png, properties: [:])!.write(to: assets.appendingPathComponent("sweep.png"))
 
-// icon.json: a deep navy plate; radar in the back group, blip and hub in front with glass.
+// icon.json: a graphite plate, the panel's own neutral; radar in the back group, blip and
+// hub in front with glass.
 func layer(_ name: String, _ file: String, glass: Bool = false, opacity: Double = 1) -> [String: Any] {
     ["name": name, "image-name": file, "glass": glass, "opacity": opacity]
 }
 let json: [String: Any] = [
     "fill-specializations": [
-        ["value": ["linear-gradient": ["display-p3:0.10,0.15,0.22,1.00000", "display-p3:0.03,0.05,0.08,1.00000"]]],
-        ["appearance": "dark", "value": ["linear-gradient": ["display-p3:0.07,0.10,0.15,1.00000", "display-p3:0.01,0.02,0.04,1.00000"]]],
+        ["value": ["linear-gradient": ["display-p3:0.21,0.22,0.24,1.00000", "display-p3:0.08,0.08,0.09,1.00000"]]],
+        ["appearance": "dark", "value": ["linear-gradient": ["display-p3:0.15,0.15,0.17,1.00000", "display-p3:0.03,0.03,0.04,1.00000"]]],
     ],
     "groups": [
         [
