@@ -96,6 +96,16 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(found.map(\.root.pid), [302])
     }
 
+    func testOrphanSkipsServicesThatDetachOnPurpose() {
+        let watchman = proc(400, name: "watchman", path: "/opt/homebrew/bin/watchman")
+        let gradle = proc(401, name: "java", path: "/usr/bin/java")
+        let pm2 = proc(402, name: "node", path: "/opt/homebrew/bin/node")
+        let args: [Int32: [String]] = [400: ["watchman", "--foreground"],
+                                       401: ["java", "-cp", "gradle-launcher.jar", "org.gradle.launcher.daemon.bootstrap.GradleDaemon"],
+                                       402: ["PM2 v5.3.0: God Daemon (/Users/x/.pm2)"]]
+        XCTAssertEqual(OrphanDetector.find([watchman, gradle, pm2], launchdPIDs: [], regularApps: []) { args[$0] }, [])
+    }
+
     func testSMCDecode() {
         XCTAssertEqual(SMC.decode(type: "flt ", bytes: [0x00, 0xd0, 0x10, 0x45]), .float(2317))
         XCTAssertEqual(SMC.decode(type: "ui8 ", bytes: [3]), .uint(3))

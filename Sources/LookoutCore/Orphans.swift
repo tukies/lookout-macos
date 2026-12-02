@@ -28,7 +28,11 @@ public enum OrphanDetector {
     static let automationFlags = ["--headless", "--remote-debugging-port", "--remote-debugging-pipe", "--enable-automation", "--test-type=webdriver", "--marionette"]
     static let runtimes: Set<String> = ["node", "deno", "bun", "python", "python3", "ruby", "java", "php", "esbuild", "vite",
                                         "webpack", "tsc", "tsserver", "nodemon", "chromedriver", "geckodriver", "playwright",
-                                        "puppeteer", "cargo", "go", "air", "watchman", "uvicorn", "gunicorn", "rails", "next-server"]
+                                        "puppeteer", "cargo", "go", "air", "uvicorn", "gunicorn", "rails", "next-server"]
+    /// Services that detach from whatever started them on purpose and stay to be reused:
+    /// a parent that has exited is how they are meant to run, not a sign they were left
+    /// behind. (watchman isn't in `runtimes` for the same reason.)
+    static let daemonMarkers = ["org.gradle.launcher.daemon", "KotlinCompileDaemon", "God Daemon", "--daemon", "--daemonize"]
     /// Folders a throwaway browser profile or scratch script usually lives in.
     static let scratch = ["/var/folders/", "/private/var/folders/", "/tmp/", "/private/tmp/"]
 
@@ -58,7 +62,7 @@ public enum OrphanDetector {
             if isBrowser, a.contains(where: { arg in automationFlags.contains { arg.hasPrefix($0) } }) {
                 let profile = a.first { $0.hasPrefix("--user-data-dir=") }.map { String($0.dropFirst("--user-data-dir=".count)) }
                 found.append(Orphan(root: p, kind: .automationBrowser, tree: tree(p), origin: profile.map(describe)))
-            } else if isRuntime {
+            } else if isRuntime, !a.contains(where: { arg in daemonMarkers.contains { arg.contains($0) } }) {
                 // The script or package it runs: the first argument that looks like a path.
                 let script = a.dropFirst().first { $0.hasPrefix("/") || $0.hasSuffix(".js") || $0.hasSuffix(".py") || $0.hasSuffix(".ts") }
                 found.append(Orphan(root: p, kind: .devRuntime, tree: tree(p), origin: script.map(describe)))
