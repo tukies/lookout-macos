@@ -44,8 +44,54 @@ struct PanelView: View {
             Footer().padding(.horizontal, 14).padding(.vertical, 8)
         }
         .frame(width: 400, height: Self.height)
-        .onAppear { monitor.panelOpen = true }
-        .onDisappear { monitor.panelOpen = false }
+        // Snapshot mode renders into a window that is never shown and opens the panel itself.
+        .background { if Snapshot.dir == nil { PanelVisibility { monitor.panelOpen = $0 } } }
+    }
+}
+
+/// Reports whether the panel is on screen. A MenuBarExtra window keeps its views alive when
+/// it closes and never calls onDisappear, so asking SwiftUI would leave Lookout sampling
+/// and drawing at full rate forever after the first open. Its window knows.
+private struct PanelVisibility: NSViewRepresentable {
+    let changed: @MainActor (Bool) -> Void
+
+    func makeNSView(context: Context) -> Tracker { Tracker(changed: changed) }
+    func updateNSView(_ view: Tracker, context: Context) { view.changed = changed }
+
+    final class Tracker: NSView {
+        var changed: @MainActor (Bool) -> Void
+        private var observers: [NSObjectProtocol] = []
+
+        init(changed: @escaping @MainActor (Bool) -> Void) {
+            self.changed = changed
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { report(false); return }
+            // Ordering the panel in or out changes its occlusion state; closing may skip that.
+            for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.willCloseNotification] {
+                observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] n in
+                    MainActor.assumeIsolated {
+                        guard let self, let w = n.object as? NSWindow else { return }
+                        self.report(n.name != NSWindow.willCloseNotification && w.isVisible && w.occlusionState.contains(.visible))
+                    }
+                })
+            }
+            report(window.isVisible && window.occlusionState.contains(.visible))
+        }
+
+        /// After the current view update: this may run while SwiftUI is laying the panel out.
+        private func report(_ visible: Bool) {
+            DispatchQueue.main.async { [changed] in MainActor.assumeIsolated { changed(visible) } }
+        }
     }
 }
 

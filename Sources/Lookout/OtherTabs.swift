@@ -99,6 +99,7 @@ struct MemoryTab: View {
         }
         .onAppear(perform: reorder)
         .onDisappear { hoveringList = false; hoveredRow = nil }
+        .onChange(of: monitor.panelOpen) { if monitor.panelOpen { reorder() } else { hoveringList = false; hoveredRow = nil } }
         .onChange(of: monitor.processes) { reorder() }
         .onChange(of: hoveringList) { if !hoveringList { reorder() } }
     }
@@ -167,10 +168,13 @@ struct FansTab: View {
             }
             .padding(14)
         }
-        .onAppear {
-            if case .fixed(let r) = control.mode { target = r }
-            else if let f = monitor.fans.first { target = max(f.min, min(f.max, (f.min + f.max) / 2)) }
-        }
+        .onAppear(perform: syncTarget)
+        .onChange(of: monitor.panelOpen) { if monitor.panelOpen { syncTarget() } }
+    }
+
+    private func syncTarget() {
+        if case .fixed(let r) = control.mode { target = r }
+        else if let f = monitor.fans.first { target = max(f.min, min(f.max, (f.min + f.max) / 2)) }
     }
 
     @ViewBuilder private var controls: some View {
@@ -242,6 +246,7 @@ private struct FanRow: View {
 // MARK: History
 
 struct HistoryTab: View {
+    @State private var monitor = Monitor.shared
     @State private var rows: [History.SystemRow] = []
     @State private var top: [(name: String, key: String, avgCPU: Double, minutes: Int)] = []
     @AppStorage("historyHours") private var hours = 24
@@ -287,6 +292,7 @@ struct HistoryTab: View {
         }
         .onAppear { load() }
         .onChange(of: hours) { load() }
+        .onChange(of: monitor.panelOpen) { if monitor.panelOpen { load() } }
     }
 
     private func load() {

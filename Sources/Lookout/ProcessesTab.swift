@@ -72,6 +72,8 @@ struct ProcessesTab: View {
         }
         .onAppear { refresh(reset: true) }
         .onDisappear { hovering = false; expanded = nil }
+        // The panel can close and reopen without this view disappearing: start fresh each time.
+        .onChange(of: monitor.panelOpen) { if monitor.panelOpen { refresh(reset: true) } else { hovering = false; expanded = nil } }
         .onChange(of: monitor.processes) { refresh() }
         .onChange(of: frozen) { if !frozen { refresh() } }
         .onChange(of: query) { refresh(reset: true) }
