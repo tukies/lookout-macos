@@ -185,11 +185,17 @@ struct FansTab: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 if monitor.fans.isEmpty {
-                    Text("This Mac has no fans.").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("No fans").font(.callout.weight(.medium))
+                        Text("This Mac is cooled without fans, so there is nothing to show or set.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 } else {
-                    ForEach(monitor.fans) { FanRow(fan: $0, count: monitor.fans.count) }
+                    VStack(spacing: 14) {
+                        ForEach(monitor.fans) { FanRow(fan: $0, count: monitor.fans.count) }
+                    }
                     Divider()
                     controls
                 }
@@ -205,46 +211,59 @@ struct FansTab: View {
         else if let f = monitor.fans.first { target = max(f.min, min(f.max, (f.min + f.max) / 2)) }
     }
 
+    /// Whole hundreds, inside the first fan's range: what the helper will be asked for.
+    private func settle(_ v: Double, _ f: Fan) -> Double { min(max((v / 100).rounded() * 100, f.min), f.max) }
+
     @ViewBuilder private var controls: some View {
         if !control.installed {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Fan control").font(.callout.weight(.medium))
                 Text("Setting fan speed needs a small helper that runs as administrator. It's installed once and can only change fans. macOS will ask for your password.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Button("Install Fan Helper…") { control.install() }.disabled(control.busy)
+                Button("Install Fan Helper…") { control.install() }.disabled(control.busy).padding(.top, 2)
             }
         } else if let f = monitor.fans.first {
             VStack(alignment: .leading, spacing: 10) {
-                Picker("", selection: Binding(get: { control.mode == .auto }, set: { control.set($0 ? .auto : .fixed(target)) })) {
-                    Text("Auto").tag(true)
-                    Text("Fixed speed").tag(false)
+                HStack(spacing: 8) {
+                    Text("Speed").font(.callout.weight(.medium))
+                    // Same footprint busy or not, so the control beside it never shifts.
+                    ProgressView().controlSize(.mini).opacity(control.busy ? 1 : 0)
+                    Spacer()
+                    Picker("", selection: Binding(get: { control.mode == .auto }, set: { control.set($0 ? .auto : .fixed(target)) })) {
+                        Text("Auto").tag(true)
+                        Text("Fixed").tag(false)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small).disabled(control.busy)
                 }
-                .pickerStyle(.segmented).labelsHidden().disabled(control.busy)
                 if control.mode == .auto {
                     Text("macOS controls the fans, as it does by default.").font(.caption).foregroundStyle(.secondary)
                 } else {
-                    HStack {
+                    HStack(spacing: 10) {
                         // A fan whose limits could not be read has no range to slide over.
                         if f.max > f.min {
-                            Slider(value: $target, in: f.min...f.max, step: min(100, f.max - f.min)) { editing in
-                                if !editing { control.set(.fixed(target)) }
+                            Slider(value: $target, in: f.min...f.max) { editing in
+                                if !editing { target = settle(target, f); control.set(.fixed(target)) }
                             }
+                            .controlSize(.small)
                         }
-                        Text(Fmt.rpm(target)).monospacedDigit().frame(width: 72, alignment: .trailing)
+                        Text(Fmt.rpm(settle(target, f))).font(.callout.weight(.medium)).monospacedDigit()
+                            .frame(width: 76, alignment: .trailing)
                     }
-                    HStack {
+                    HStack(spacing: 6) {
                         Button("Quiet") { target = f.min; control.set(.fixed(f.min)) }
-                        Button("Medium") { target = ((f.min + f.max) / 2 / 100).rounded() * 100; control.set(.fixed(target)) }
+                        Button("Medium") { target = settle((f.min + f.max) / 2, f); control.set(.fixed(target)) }
                         Button("Max") { target = f.max; control.set(.fixed(f.max)) }
                     }
                     .controlSize(.small)
                     Text("All fans follow this speed. They go back to Auto when Lookout quits.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if control.busy { ProgressView().controlSize(.small) }
             }
         }
-        if let e = control.error { Text(e).font(.caption).foregroundStyle(Color.critical).textSelection(.enabled) }
+        if let e = control.error {
+            Label(e, systemImage: "exclamationmark.circle.fill").font(.caption).foregroundStyle(Color.critical)
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -253,21 +272,21 @@ private struct FanRow: View {
     let count: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(count == 2 ? (fan.index == 0 ? "Left fan" : "Right fan") : "Fan \(fan.index + 1)").font(.callout.weight(.medium))
+                Text(fan.manual ? "Fixed" : "Auto").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Text(fan.rpm < 1 ? "Off" : Fmt.rpm(fan.rpm)).font(.callout).monospacedDigit()
-                Text(fan.manual ? "fixed" : "auto").font(.caption).foregroundStyle(.secondary)
+                Text(fan.rpm < 1 ? "Off" : Fmt.rpm(fan.rpm)).font(.callout.weight(.medium)).monospacedDigit()
+                    .contentTransition(.numericText())
             }
-            ProgressView(value: fan.level).tint(fan.manual ? Color.attention : .accentColor)
-            HStack {
-                Text(Fmt.rpm(fan.min))
-                Spacer()
-                Text(Fmt.rpm(fan.max))
-            }
-            .font(.caption2).foregroundStyle(.secondary)
+            // Accent while you hold the speed, neutral while macOS does.
+            Meter(level: fan.level, tint: fan.manual ? .accentColor : nil, height: 5)
+            Text(fan.max > fan.min ? "\(Fmt.rpm(fan.min).dropLast(4))–\(Fmt.rpm(fan.max))" : "Range unknown")
+                .font(.caption2).foregroundStyle(.tertiary).monospacedDigit()
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
