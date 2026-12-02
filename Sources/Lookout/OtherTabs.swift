@@ -298,40 +298,54 @@ struct HistoryTab: View {
     @State private var top: [(name: String, key: String, avgCPU: Double, minutes: Int)] = []
     @AppStorage("historyHours") private var hours = 24
 
+    @State private var since = Date()
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Picker("", selection: $hours) {
-                    Text("1 h").tag(1); Text("24 h").tag(24); Text("7 days").tag(168)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text(hours == 1 ? "Last hour" : hours == 24 ? "Last 24 hours" : "Last 7 days").font(.callout.weight(.medium))
+                    Spacer()
+                    Picker("", selection: $hours) {
+                        Text("1 h").tag(1); Text("24 h").tag(24); Text("7 d").tag(168)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
                 }
-                .pickerStyle(.segmented).labelsHidden()
                 if rows.count < 2 {
                     Text("History builds up a minute at a time. Check back soon.").font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Chart(rows, id: \.at) { r in
-                        LineMark(x: .value("Time", r.at), y: .value("CPU", r.cpu / Double(Monitor.shared.cores)))
-                            .interpolationMethod(.monotone)
-                    }
-                    .chartYScale(domain: 0...100)
-                    .chartYAxis { AxisMarks(values: [0, 50, 100]) { v in AxisGridLine(); AxisValueLabel { Text("\(v.as(Int.self) ?? 0)%") } } }
-                    .frame(height: 110)
-                    if rows.contains(where: { $0.temp != nil }) {
-                        Chart(rows.filter { $0.temp != nil }, id: \.at) { r in
-                            LineMark(x: .value("Time", r.at), y: .value("°C", r.temp!)).foregroundStyle(Color.attention)
-                        }
-                        .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { Text("\(v.as(Int.self) ?? 0)°") } } }
-                        .frame(height: 70)
+                    let cpu = rows.map { $0.cpu / Double(Monitor.shared.cores) }
+                    TimeChart(title: "CPU", summary: "avg \(Int((cpu.reduce(0, +) / Double(cpu.count)).rounded()))% · peak \(Int((cpu.max() ?? 0).rounded()))%",
+                              points: zip(rows, cpu).map { ($0.at, $1) }, domain: 0...100, ticks: [0, 50, 100], unit: "%",
+                              color: .accentColor, since: since, hours: hours, height: 96)
+                    let temps = rows.compactMap { r in r.temp.map { (r.at, $0) } }
+                    if temps.count >= 2 {
+                        let lo = ((temps.map(\.1).min() ?? 0) / 10).rounded(.down) * 10
+                        let hi = max(lo + 20, ((temps.map(\.1).max() ?? 0) / 10).rounded(.up) * 10)
+                        // A warm hue for heat; it is a reading, not a warning.
+                        TimeChart(title: "Temperature", summary: "peak \(Int((temps.map(\.1).max() ?? 0).rounded()))°",
+                                  points: temps, domain: lo...hi, ticks: [lo, hi], unit: "°",
+                                  color: .orange, since: since, hours: hours, height: 64)
                     }
                 }
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("Heaviest, on average").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 4)
+                    let peak = max(top.map(\.avgCPU).max() ?? 1, 0.1)
                     ForEach(top, id: \.key) { t in
                         HStack {
-                            Text(t.name).lineLimit(1)
-                            Spacer()
-                            Text(Fmt.cpu(t.avgCPU)).monospacedDigit()
+                            Text(t.name).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 8)
+                            Text(Fmt.cpu(t.avgCPU)).monospacedDigit().foregroundStyle(.secondary)
                         }
-                        .font(.callout).padding(.vertical, 2)
+                        .font(.callout).padding(.horizontal, 6).frame(height: 22)
+                        // Each row's share of the heaviest, drawn behind it.
+                        .background(alignment: .leading) {
+                            GeometryReader { g in
+                                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.accentColor.opacity(0.1))
+                                    .frame(width: max(4, g.size.width * t.avgCPU / peak))
+                            }
+                        }
+                        .help(t.key)
                     }
                 }
             }
@@ -353,6 +367,7 @@ struct HistoryTab: View {
     private func load() {
         guard let h = Monitor.shared.history else { return }
         let since = Date().addingTimeInterval(-Double(hours) * 3600)
+        self.since = since
         h.flush()
         let all = h.system(since: since)
         // At most ~240 points: average minutes into buckets.
@@ -365,5 +380,58 @@ struct HistoryTab: View {
                                      temp: temps.isEmpty ? nil : temps.reduce(0, +) / Double(temps.count))
         }
         top = h.top(since: since, limit: 10)
+    }
+}
+
+/// One measure over the chosen span: a titled header with its summary, a line over a soft
+/// fill, horizontal guides only, and a time axis pinned to the span so labels never clip.
+private struct TimeChart: View {
+    let title: String, summary: String
+    let points: [(Date, Double)]
+    let domain: ClosedRange<Double>, ticks: [Double], unit: String
+    let color: Color
+    let since: Date, hours: Int, height: CGFloat
+
+    /// Days for a week, hours for a day, hours and minutes for the last hour.
+    private var timeFormat: Date.FormatStyle {
+        hours > 24 ? .dateTime.weekday(.abbreviated) : hours == 1 ? .dateTime.hour().minute() : .dateTime.hour()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                Text(summary).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+            Chart {
+                ForEach(points, id: \.0) { p in
+                    AreaMark(x: .value("Time", p.0), yStart: .value("Base", domain.lowerBound), yEnd: .value(title, p.1))
+                        .interpolationMethod(.monotone)
+                        .foregroundStyle(LinearGradient(colors: [color.opacity(0.22), color.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                    LineMark(x: .value("Time", p.0), y: .value(title, p.1))
+                        .interpolationMethod(.monotone)
+                        .foregroundStyle(color)
+                        .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                }
+            }
+            .chartXScale(domain: since...Date())
+            .chartYScale(domain: domain)
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                    AxisValueLabel(format: timeFormat, collisionResolution: .greedy)
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .trailing, values: ticks) { v in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Color.primary.opacity(0.12))
+                    // One width for every chart's labels, so stacked charts share a time axis.
+                    AxisValueLabel { Text("\(Int(v.as(Double.self) ?? 0))\(unit)").monospacedDigit().lineLimit(1).fixedSize().frame(width: 36, alignment: .leading) }
+                }
+            }
+            .frame(height: height)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), \(summary)")
     }
 }
