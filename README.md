@@ -87,12 +87,14 @@ compilers do.
 **🗂️ Processes, explained and grouped.** A one-line note for what each process is ("Spotlight's
 index database", "a tab in Safari", "Chrome's graphics process, drawing in software on the
 CPU"), grouped under their parents with group totals: Ghostty › zsh › swift-build ›
-swift-frontend. The list holds still while your pointer is on it, and only moves a row when
-it's clearly overtaken.
+swift-frontend. Open a row for a verdict (safe to quit, finishes on its own, don't kill), its
+usual CPU and whether it's above that now. The list holds still while your pointer is on it,
+and only moves a row when it's clearly overtaken.
 
 **🧠 Memory that makes sense.** Apps, wired, compressed and cached memory, pressure (what
 actually matters), swap, and memory by app with every helper counted under its app. Hover an
-app and click ✕ to force quit all of it at once.
+app and click ✕ to force quit all of it at once; a group that's only a process name, like every
+`zsh` of yours, asks for a second click.
 
 **🌀 Fans you control.** Speed and range of each fan, CPU and GPU temperature, and Auto or one
 fixed speed (Quiet, Medium, Max or anywhere in between). Fans always go back to Auto when
