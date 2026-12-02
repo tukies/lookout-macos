@@ -18,11 +18,12 @@ struct MemoryTab: View {
     private var parts: [Part] {
         let m = monitor.memory
         return [
+            // Orange is kept for "needs a look" everywhere else, so no part of memory wears it.
             Part(name: "Apps", bytes: m.app, color: .blue, note: "What running apps asked for"),
-            Part(name: "Wired", bytes: m.wired, color: .orange, note: "macOS itself; can't be freed"),
-            Part(name: "Compressed", bytes: m.compressed, color: .purple, note: "Squeezed to avoid swapping"),
-            Part(name: "Cached files", bytes: m.cached, color: .gray.opacity(0.6), note: "Reused files; freed on demand"),
-            Part(name: "Free", bytes: m.free, color: .gray.opacity(0.2), note: ""),
+            Part(name: "Wired", bytes: m.wired, color: .indigo, note: "macOS itself; can't be freed"),
+            Part(name: "Compressed", bytes: m.compressed, color: .teal, note: "Squeezed to avoid swapping"),
+            Part(name: "Cached files", bytes: m.cached, color: .primary.opacity(0.3), note: "Reused files; freed on demand"),
+            Part(name: "Free", bytes: m.free, color: .primary.opacity(0.08), note: ""),
         ]
     }
 
@@ -69,9 +70,10 @@ struct MemoryTab: View {
                             part.color.frame(width: max(0, g.size.width * Double(part.bytes) / Double(max(monitor.memory.total, 1)) - 1))
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .clipShape(Capsule())
                 }
-                .frame(height: 12)
+                .frame(height: 8)
+                .accessibilityElement().accessibilityLabel("Memory: \(Fmt.bytes(monitor.memory.used)) used of \(Fmt.bytes(monitor.memory.total))")
                 Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 4) {
                     ForEach(parts.dropLast()) { part in
                         GridRow {
@@ -83,12 +85,18 @@ struct MemoryTab: View {
                     }
                 }
                 .font(.caption)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Pressure: \(monitor.memory.pressure.label)").font(.callout.weight(.medium))
-                        .foregroundStyle(monitor.memory.pressure == .normal ? Color.primary : Color.attention)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 7) {
+                        Circle().fill(pressureColor).frame(width: 7, height: 7)
+                        Text("Pressure").font(.callout.weight(.medium))
+                        Spacer()
+                        Text(monitor.memory.pressure.label).font(.callout.weight(.semibold))
+                            .foregroundStyle(monitor.memory.pressure == .normal ? Color.primary : pressureColor)
+                    }
                     Text(pressureNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Text(monitor.memory.swapUsed == 0 ? "No swap in use" : "Swap used: \(Fmt.bytes(monitor.memory.swapUsed))").font(.caption).foregroundStyle(.secondary)
+                    Text(monitor.memory.swapUsed == 0 ? "No swap in use." : "\(Fmt.bytes(monitor.memory.swapUsed)) of swap in use.").font(.caption).foregroundStyle(.secondary)
                 }
+
                 VStack(alignment: .leading, spacing: 0) {
                     Text("By app").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 4)
                     ForEach(byApp, id: \.app.name) { row in
@@ -148,6 +156,14 @@ struct MemoryTab: View {
             .opacity(ended ? 0.45 : 1)
             .contentShape(Rectangle())
             .onChange(of: hovered) { if !hovered { armed = false } }
+        }
+    }
+
+    private var pressureColor: Color {
+        switch monitor.memory.pressure {
+        case .normal: return .green
+        case .warning: return .attention
+        case .critical: return .critical
         }
     }
 
