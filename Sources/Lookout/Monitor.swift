@@ -74,9 +74,12 @@ final class Monitor {
         if Demo.enabled { return }
         timer?.invalidate()
         let every = panelOpen ? openInterval : closedInterval
-        timer = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { _ in Task { @MainActor in Monitor.shared.tick() } }
+        let t = Timer(timeInterval: every, repeats: true) { _ in Task { @MainActor in Monitor.shared.tick() } }
         // Generous tolerance lets macOS batch our wakeups with others.
-        timer?.tolerance = every * 0.2
+        t.tolerance = every * 0.2
+        // Common modes: a default-mode timer stops while a menu is open or a slider is dragged.
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     func tick() {
