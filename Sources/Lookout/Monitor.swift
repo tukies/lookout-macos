@@ -164,8 +164,13 @@ final class Monitor {
         }
     }
 
-    func kill(_ pid: Int32, force: Bool = false) {
-        _ = sampler.kill(pid, force: force)
+    /// False for processes Lookout will not signal: pid 1 and below, itself, and the ones
+    /// that would end your session.
+    func canQuit(_ p: Proc) -> Bool { p.pid > 1 && p.pid != getpid() && !p.isSessionCritical }
+
+    func kill(_ p: Proc, force: Bool = false) {
+        guard canQuit(p) else { return }
+        _ = sampler.kill(p.pid, force: force)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { Monitor.shared.lastOrphanScan = .distantPast; Monitor.shared.tick() }
     }
 
@@ -174,15 +179,15 @@ final class Monitor {
     func quit(_ orphan: Orphan) {
         let me = getuid()
         let current = Dictionary(processes.map { ($0.pid, $0.path) }, uniquingKeysWith: { a, _ in a })
-        for p in orphan.tree.reversed() where p.uid == me && p.pid != getpid() && p.pid > 1 {
+        for p in orphan.tree.reversed() where p.uid == me && canQuit(p) {
             if p.pid == orphan.root.pid || current[p.pid] == p.path { _ = sampler.kill(p.pid, force: false) }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { Monitor.shared.lastOrphanScan = .distantPast; Monitor.shared.tick() }
     }
 
     /// SIGKILL to each pid at once; then sample soon so the list shows the result.
-    func forceQuit(_ pids: [Int32]) {
-        for pid in pids where pid != getpid() { _ = sampler.kill(pid, force: true) }
+    func forceQuit(_ procs: [Proc]) {
+        for p in procs where canQuit(p) { _ = sampler.kill(p.pid, force: true) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { Monitor.shared.tick() }
     }
 

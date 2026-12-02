@@ -28,6 +28,12 @@ public struct Proc: Equatable, Sendable, Identifiable {
     /// What history and baselines are keyed on: the executable, so every Chrome helper shares one.
     public var key: String { path.isEmpty ? name : path }
 
+    /// Ending it ends your login session: loginwindow runs as you, and killing it logs you
+    /// out on the spot with no chance to save. Never offered Quit or Force Quit.
+    public var isSessionCritical: Bool {
+        name == "loginwindow" || path.hasPrefix("/System/Library/CoreServices/loginwindow.app/")
+    }
+
     /// The .app this process belongs to, by its path: "Google Chrome" for every Chrome helper.
     public var appName: String? {
         guard let r = path.range(of: ".app/", options: .caseInsensitive) else { return nil }

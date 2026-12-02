@@ -263,8 +263,12 @@ private struct Detail: View {
             .font(.caption)
             if p.uid == getuid() {
                 HStack {
-                    Button("Quit") { monitor.kill(p.pid) }
-                    Button("Force Quit") { monitor.kill(p.pid, force: true) }
+                    if monitor.canQuit(p) {
+                        Button("Quit") { monitor.kill(p) }
+                        Button("Force Quit") { monitor.kill(p, force: true) }
+                    } else if p.isSessionCritical {
+                        Text("Quitting this logs you out.").foregroundStyle(.secondary)
+                    }
                     if let o = orphan, o.root.pid != p.pid { Button("Quit Whole Tree") { monitor.quit(o) } }
                     Spacer()
                     if !p.path.isEmpty {

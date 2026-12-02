@@ -30,7 +30,9 @@ struct MemoryTab: View {
     private struct AppMemory {
         let name: String; let bytes: UInt64; let count: Int; let proc: Proc
         /// Your own processes in the group: the ones a click can force quit.
-        let killable: [Int32]
+        let killable: [Proc]
+        /// Grouped under an app bundle, rather than by a bare process name like `zsh`.
+        let isApp: Bool
     }
 
     private var appGroups: [String: AppMemory] {
@@ -38,8 +40,9 @@ struct MemoryTab: View {
         var out: [String: AppMemory] = [:]
         for (name, procs) in groups {
             let total = procs.reduce(UInt64(0)) { $0 + $1.memory }
-            let mine = procs.filter { $0.uid == getuid() && $0.pid != getpid() }.map(\.pid)
-            out[name] = AppMemory(name: name, bytes: total, count: procs.count, proc: procs.max { $0.memory < $1.memory }!, killable: mine)
+            let mine = procs.filter { $0.uid == getuid() && Monitor.shared.canQuit($0) }
+            out[name] = AppMemory(name: name, bytes: total, count: procs.count, proc: procs.max { $0.memory < $1.memory }!,
+                                  killable: mine, isApp: procs.contains { $0.appName != nil })
         }
         return out
     }
@@ -105,11 +108,13 @@ struct MemoryTab: View {
     }
 
     /// One app's memory. Hover shows a force-quit button: one click ends every process of
-    /// yours in the group, at once (SIGKILL), with no dialog.
+    /// yours in the app, at once (SIGKILL), with no dialog. A group that is only a process
+    /// name (every `zsh` or `node` of yours, across terminals) asks for a second click.
     private struct AppRow: View {
         let app: AppMemory
         let ended: Bool
         let hovered: Bool
+        @State private var armed = false
 
         var body: some View {
             HStack(spacing: 8) {
@@ -122,12 +127,18 @@ struct MemoryTab: View {
                     Text("Ended").foregroundStyle(.secondary)
                 } else {
                     if hovered && !app.killable.isEmpty {
-                        Button { Monitor.shared.forceQuit(app.killable) } label: {
-                            Image(systemName: "xmark.circle.fill").font(.body).foregroundStyle(Color.critical)
+                        if armed {
+                            Button("Force quit \(app.killable.count)?") { Monitor.shared.forceQuit(app.killable); armed = false }
+                                .buttonStyle(.borderless).foregroundStyle(Color.critical)
+                                .help("Ends every \(app.name) process of yours. Unsaved work is lost.")
+                        } else {
+                            Button { if app.isApp { Monitor.shared.forceQuit(app.killable) } else { armed = true } } label: {
+                                Image(systemName: "xmark.circle.fill").font(.body).foregroundStyle(Color.critical)
+                            }
+                            .buttonStyle(.borderless)
+                            .help(app.killable.count == 1 ? "Force quit \(app.name)"
+                                  : "Force quit \(app.name) (\(app.killable.count) processes). Unsaved work is lost.")
                         }
-                        .buttonStyle(.borderless)
-                        .help(app.killable.count == 1 ? "Force quit \(app.name)"
-                              : "Force quit \(app.name) (\(app.killable.count) processes). Unsaved work is lost.")
                     }
                     Text(Fmt.bytes(app.bytes)).monospacedDigit()
                 }
@@ -136,6 +147,7 @@ struct MemoryTab: View {
             .background(hovered && !ended ? Color.primary.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 5))
             .opacity(ended ? 0.45 : 1)
             .contentShape(Rectangle())
+            .onChange(of: hovered) { if !hovered { armed = false } }
         }
     }
 

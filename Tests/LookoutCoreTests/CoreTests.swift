@@ -21,6 +21,12 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(procs.contains { !$0.direct }, "root processes come from ps")
     }
 
+    func testLoginWindowIsSessionCritical() {
+        XCTAssertTrue(proc(433, name: "loginwindow", path: "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow").isSessionCritical)
+        XCTAssertFalse(proc(500, name: "Finder", path: "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder").isSessionCritical)
+        XCTAssertFalse(proc(501, name: "zsh", path: "/bin/zsh").isSessionCritical)
+    }
+
     func testArgumentsOfOwnProcess() {
         XCTAssertEqual(ProcessSampler.arguments(getpid())?.isEmpty, false)
     }
