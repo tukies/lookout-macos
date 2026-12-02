@@ -26,7 +26,13 @@ enum Fmt {
         }
     }
 
-    static func rpm(_ v: Double) -> String { "\(Int((v / 10).rounded()) * 10) rpm" }
+    static func rpm(_ v: Double) -> String { "\((Int((v / 10).rounded()) * 10).formatted()) rpm" }
+
+    /// "19 GB" → ("19", "GB"), so a figure and its unit can be set at different sizes.
+    static func split(_ s: String) -> (value: String, unit: String) {
+        guard let space = s.lastIndex(of: " ") else { return (s, "") }
+        return (String(s[..<space]), String(s[s.index(after: space)...]))
+    }
 }
 
 extension Color {

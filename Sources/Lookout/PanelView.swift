@@ -97,19 +97,26 @@ private struct PanelVisibility: NSViewRepresentable {
 
 // MARK: Summary
 
+/// The four figures that answer "is my Mac all right?", each with a meter so the answer
+/// reads before the numbers do. Meters stay neutral; colour appears only when a figure
+/// needs a look.
 private struct Summary: View {
     @State private var monitor = Monitor.shared
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            Stat(label: "CPU", value: "\(Int(monitor.cpu.rounded()))%",
+        let mem = Fmt.split(Fmt.bytes(monitor.memory.used))
+        HStack(alignment: .top, spacing: 16) {
+            Stat(label: "CPU", value: "\(Int(monitor.cpu.rounded()))", unit: "%", level: monitor.cpu / 100,
                  detail: String(format: "%.1f of %d cores", monitor.machineCores, monitor.cores),
-                 tint: monitor.cpu >= 80 ? .critical : nil)
-            Stat(label: "Memory", value: Fmt.bytes(monitor.memory.used),
+                 tint: monitor.cpu >= 80 ? .critical : monitor.cpu >= 50 ? .attention : nil)
+            Stat(label: "Memory", value: mem.value, unit: mem.unit,
+                 level: Double(monitor.memory.used) / Double(max(monitor.memory.total, 1)),
                  detail: monitor.memory.pressure == .normal ? "of \(Fmt.bytes(monitor.memory.total))" : "pressure \(monitor.memory.pressure.label.lowercased())",
                  tint: monitor.memory.pressure == .critical ? .critical : monitor.memory.pressure == .warning ? .attention : nil)
-            Stat(label: "Fans", value: fanValue, detail: fanDetail, tint: nil)
-            Stat(label: "Temp", value: monitor.temps.cpu.map { "\(Int($0.rounded()))°" } ?? "–",
+            Stat(label: "Fans", value: fanValue, unit: fanValue == "Off" || fanValue == "–" ? "" : "rpm",
+                 level: monitor.fans.map(\.level).max(), detail: fanDetail, tint: nil)
+            Stat(label: "Temp", value: monitor.temps.cpu.map { "\(Int($0.rounded()))°" } ?? "–", unit: "",
+                 level: monitor.temps.cpu.map { $0 / 105 },
                  detail: monitor.temps.gpu.map { "GPU \(Int($0.rounded()))°" } ?? "CPU",
                  tint: (monitor.temps.cpu ?? 0) >= 95 ? .attention : nil)
         }
@@ -117,26 +124,60 @@ private struct Summary: View {
 
     private var fanValue: String {
         guard let max = monitor.fans.map(\.rpm).max() else { return "–" }
-        return max < 1 ? "Off" : "\(Int((max / 100).rounded()) * 100)"
+        return max < 1 ? "Off" : (Int((max / 100).rounded()) * 100).formatted()
     }
 
     private var fanDetail: String {
         if monitor.fans.isEmpty { return "none" }
         if case .fixed = FanControl.shared.mode { return "fixed speed" }
-        return (monitor.fans.map(\.rpm).max() ?? 0) < 1 ? "idle" : "rpm · auto"
+        return (monitor.fans.map(\.rpm).max() ?? 0) < 1 ? "idle" : "auto"
     }
 }
 
 private struct Stat: View {
-    let label: String, value: String, detail: String, tint: Color?
+    let label: String, value: String, unit: String
+    /// 0 to 1, or nil when there is nothing to measure.
+    let level: Double?
+    let detail: String, tint: Color?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(tint ?? .primary)
+            HStack(alignment: .firstTextBaseline, spacing: 1) {
+                Text(value).font(.system(.title2, design: .rounded).weight(.semibold))
+                    .foregroundStyle(tint ?? .primary)
+                    .contentTransition(.numericText())
+                if !unit.isEmpty {
+                    // A word unit gets a hair of space; a symbol (%) sits against the figure.
+                    Text(unit).font(.system(.callout, design: .rounded).weight(.medium)).foregroundStyle(.secondary)
+                        .padding(.leading, unit.first?.isLetter == true ? 2 : 0)
+                }
+            }
+            .monospacedDigit().lineLimit(1).padding(.top, 1)
+            Meter(level: level ?? 0, tint: tint).opacity(level == nil ? 0.4 : 1).padding(.top, 5).padding(.bottom, 5)
             Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A slim capsule meter. Neutral unless the figure it shows needs a look.
+struct Meter: View {
+    let level: Double
+    var tint: Color?
+    var height: CGFloat = 3
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.1))
+                Capsule().fill(tint ?? Color.primary.opacity(0.5))
+                    .frame(width: level > 0 ? max(height, g.size.width * min(level, 1)) : 0)
+            }
+        }
+        .frame(height: height)
+        .animation(.easeOut(duration: 0.25), value: level)
     }
 }
 
