@@ -183,24 +183,37 @@ struct Meter: View {
 
 // MARK: Attention
 
-/// Orphans and processes above their usual, each with one obvious action.
+/// Orphans and processes above their usual, each with one obvious action, in one quiet
+/// tinted group: separate cards would take the list's room and shout twice.
 private struct Attention: View {
     @State private var monitor = Monitor.shared
 
+    private struct Item: Identifiable {
+        let id: String, icon: String, title: String, detail: String
+        let action: String?, run: () -> Void
+    }
+
+    private var items: [Item] {
+        monitor.orphans.map { o in
+            Item(id: "orphan:\(o.root.pid)", icon: "exclamationmark.triangle.fill", title: o.title,
+                 detail: "\(Fmt.cpu(o.cpu)) CPU · \(Fmt.bytes(o.memory)) · \(o.tree.count) processes · parent exited\(o.origin.map { " · \($0)" } ?? "")",
+                 action: "Quit", run: { monitor.quit(o) })
+        } + monitor.alerts.map { a in
+            Item(id: "alert:\(a.key)", icon: "flame.fill", title: "\(a.name) is busier than usual", detail: detail(a), action: nil, run: {})
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 6) {
-            ForEach(monitor.orphans) { o in
-                AttentionRow(icon: "exclamationmark.triangle.fill",
-                             title: o.title,
-                             detail: "\(Fmt.cpu(o.cpu)) CPU · \(Fmt.bytes(o.memory)) · \(o.tree.count) processes · parent exited\(o.origin.map { " · \($0)" } ?? "")",
-                             action: "Quit", run: { monitor.quit(o) },
-                             dismiss: { monitor.dismiss("orphan:\(o.root.pid)") })
-            }
-            ForEach(monitor.alerts) { a in
-                AttentionRow(icon: "flame.fill", title: "\(a.name) is busier than usual", detail: detail(a), action: nil, run: {},
-                             dismiss: { monitor.dismiss("alert:\(a.key)") })
+        let items = items
+        VStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                if i > 0 { Rectangle().fill(Color.attention.opacity(0.18)).frame(height: 1).padding(.leading, 36) }
+                AttentionRow(icon: item.icon, title: item.title, detail: item.detail, action: item.action,
+                             run: item.run, dismiss: { monitor.dismiss(item.id) })
             }
         }
+        .background(Color.attention.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.attention.opacity(0.2), lineWidth: 1))
     }
 
     private func detail(_ a: Watchdog.Alert) -> String {
@@ -217,18 +230,37 @@ private struct AttentionRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: icon).foregroundStyle(Color.attention)
+            Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.attention)
+                .frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.callout.weight(.medium)).lineLimit(1)
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
             if let action { Button(action, action: run).controlSize(.small) }
-            Button(action: dismiss) { Image(systemName: "xmark") }
-                .buttonStyle(.borderless).foregroundStyle(.secondary).help("Ignore until it changes")
+            DismissButton(action: dismiss)
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(Color.attention.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 6)
+    }
+}
+
+/// A small ✕ that shows its target on hover, the way macOS notification close buttons do.
+private struct DismissButton: View {
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                .foregroundStyle(hover ? Color.primary : Color.secondary)
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(Color.primary.opacity(hover ? 0.1 : 0)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help("Ignore until it changes")
+        .accessibilityLabel("Dismiss")
     }
 }
 
