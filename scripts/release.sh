@@ -35,9 +35,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/Lookout" "$APP/Contents/MacOS/Lookout"
 cp "$BIN/lookout-fanctl" "$APP/Contents/Resources/lookout-fanctl"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-# The layered icon (Assets.car, macOS 26+) and an .icns for older systems.
-xcrun actool --compile "$APP/Contents/Resources" --platform macosx --minimum-deployment-target 14.0 \
-    --app-icon AppIcon --output-partial-info-plist "$(mktemp)" Resources/AppIcon.icon >/dev/null
+# The layered icon (Assets.car, macOS 26+) and an .icns for older systems. Absolute paths:
+# actool hands the work to a shared process that may be running in another project's folder.
+xcrun actool --compile "$PWD/$APP/Contents/Resources" --platform macosx --minimum-deployment-target 14.0 \
+    --app-icon AppIcon --output-partial-info-plist "$(mktemp)" "$PWD/Resources/AppIcon.icon" >/dev/null
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(git rev-list --count HEAD 2>/dev/null || echo 1)" "$APP/Contents/Info.plist"
 lipo -info "$APP/Contents/MacOS/Lookout"
 
