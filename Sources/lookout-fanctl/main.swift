@@ -8,6 +8,7 @@ import LookoutCore
 //   lookout-fanctl set <fan> <rpm>     fix a fan's speed, within its minimum and maximum
 //   lookout-fanctl auto [<fan>|all]    hand a fan, or all, back to macOS
 //   lookout-fanctl keys [prefix]       list SMC keys (discovery)
+//   lookout-fanctl version             Fans.helperVersion, so the app can tell it is outdated
 
 func fail(_ msg: String, code: Int32 = 1) -> Never {
     FileHandle.standardError.write(Data((msg + "\n").utf8))
@@ -15,6 +16,7 @@ func fail(_ msg: String, code: Int32 = 1) -> Never {
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
+if args == ["version"] { print(Fans.helperVersion); exit(0) }
 guard let smc = SMC() else { fail("Cannot open the SMC") }
 
 switch args.first {

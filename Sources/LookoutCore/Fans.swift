@@ -19,14 +19,31 @@ public struct Fan: Equatable, Sendable, Identifiable, Codable {
     public var level: Double { max > min ? Swift.max(0, Swift.min(1, (rpm - min) / (max - min))) : 0 }
 }
 
+/// The three SMC calls fan control needs, so tests can stand in for the hardware.
+public protocol SMCAccess {
+    func double(_ key: String) -> Double?
+    func exists(_ key: String) -> Bool
+    func write(_ key: String, _ value: Double) throws
+}
+
+extension SMC: SMCAccess {}
+
 /// Reads fans (no privileges) and, as root, sets them. The keys are the same on Intel and
 /// Apple silicon: FNum, F<i>Ac (actual), F<i>Mn, F<i>Mx, F<i>Tg (target), F<i>Md (mode).
 /// Apple silicon from the M3 on also has `Ftst`, which must be 1 before macOS's own
 /// thermal control lets go of the fans, and 0 to hand them back.
+///
+/// The SMC takes a write before it shows it: for up to half a second a read still returns
+/// the old value. Nothing here may decide on a key it has just written without waiting.
 public enum Fans {
-    public static func count(_ smc: SMC) -> Int { Int(smc.double("FNum") ?? 0) }
+    /// What `lookout-fanctl version` prints. The helper is installed once and app updates
+    /// don't replace it, so raise this whenever the helper's behaviour changes: Lookout then
+    /// offers to update it. (Helpers up to 0.7.0 don't know the command.)
+    public static let helperVersion = 2
 
-    public static func read(_ smc: SMC) -> [Fan] {
+    public static func count(_ smc: some SMCAccess) -> Int { Int(smc.double("FNum") ?? 0) }
+
+    public static func read(_ smc: some SMCAccess) -> [Fan] {
         (0..<count(smc)).compactMap { i in
             guard let rpm = smc.double("F\(i)Ac") else { return nil }
             let mode = smc.double("F\(i)Md") ?? 0
@@ -35,19 +52,29 @@ public enum Fans {
         }
     }
 
+    private static func isManual(_ smc: some SMCAccess, _ i: Int) -> Bool { smc.double("F\(i)Md") == 1 }
+
+    /// True while macOS can't control the fans: one is fixed, or its thermal control is
+    /// still locked out. Fans that all read "auto" are not enough: with the lock on they
+    /// stay near their minimum however hot the Mac gets. Needs no privileges.
+    public static func held(_ smc: some SMCAccess) -> Bool {
+        smc.double("Ftst") == 1 || (0..<count(smc)).contains { isManual(smc, $0) }
+    }
+
     public enum ControlError: Error, CustomStringConvertible {
-        case noFan(Int), outOfRange(Double, Double, Double), notReleased
+        case noFan(Int), outOfRange(Double, Double, Double), notReleased, notHandedBack
         public var description: String {
             switch self {
             case .noFan(let i): return "No fan \(i)"
             case .outOfRange(let v, let lo, let hi): return "\(Int(v)) rpm is outside \(Int(lo))–\(Int(hi))"
             case .notReleased: return "macOS did not hand over fan control"
+            case .notHandedBack: return "The fans did not go back to macOS"
             }
         }
     }
 
     /// Fixes fan `i` at `rpm`, which must lie within the fan's own minimum and maximum. Root only.
-    public static func setManual(_ smc: SMC, fan i: Int, rpm: Double, wait: (Double) -> Void = { Thread.sleep(forTimeInterval: $0) }) throws {
+    public static func setManual(_ smc: some SMCAccess, fan i: Int, rpm: Double, wait: (Double) -> Void = { Thread.sleep(forTimeInterval: $0) }) throws {
         let fans = read(smc)
         guard let f = fans.first(where: { $0.index == i }) else { throw ControlError.noFan(i) }
         guard rpm >= f.min, rpm <= f.max else { throw ControlError.outOfRange(rpm, f.min, f.max) }
@@ -69,24 +96,68 @@ public enum Fans {
         } catch {
             // Never leave macOS's thermal control switched off (Ftst) or a fan in manual
             // mode without a target: hand this fan back before reporting the failure.
-            try? setAuto(smc, fan: i)
+            try? setAuto(smc, fan: i, wait: wait)
             throw error
         }
     }
 
-    /// Gives fan `i` (or every fan) back to macOS. Root only.
-    public static func setAuto(_ smc: SMC, fan i: Int?) throws {
-        let all = (0..<count(smc))
+    /// Gives fan `i` (or every fan) back to macOS, and returns only once the SMC shows it.
+    /// Root only.
+    public static func setAuto(_ smc: some SMCAccess, fan i: Int?, wait: (Double) -> Void = { Thread.sleep(forTimeInterval: $0) }) throws {
+        let all = 0..<count(smc)
+        let asked = all.filter { i == nil || $0 == i }
         // Try every fan even if one write fails: one stuck fan must not keep the rest fixed.
-        var firstError: Error?
-        for n in all where i == nil || n == i {
-            do { try smc.write("F\(n)Md", 0) } catch { firstError = firstError ?? error }
+        var modeError: Error?
+        settle(wait) { first in
+            modeError = nil
+            for n in asked where first || isManual(smc, n) {
+                do { try smc.write("F\(n)Md", 0) } catch { modeError = modeError ?? error }
+            }
+            return modeError == nil && !asked.contains { isManual(smc, $0) }
         }
-        // Hand the thermal system back only once no fan is still fixed.
-        if smc.exists("Ftst"), all.allSatisfy({ smc.double("F\($0)Md") != 1 }) {
-            do { try smc.write("Ftst", 0) } catch { firstError = firstError ?? error }
+        var lockError: Error?
+        // One fan handed back: the lock stays while another is still fixed. All of them: it
+        // goes whatever the modes say, because macOS must be able to cool the Mac.
+        if smc.exists("Ftst"), i == nil || !all.contains(where: { isManual(smc, $0) }) {
+            let free = settle(wait) { _ in
+                lockError = nil
+                do { try smc.write("Ftst", 0) } catch { lockError = error }
+                return lockError == nil && smc.double("Ftst") != 1
+            }
+            if !free { lockError = lockError ?? ControlError.notHandedBack }
         }
-        if let firstError { throw firstError }
+        if let error = modeError ?? lockError { throw error }
+        if asked.contains(where: { isManual(smc, $0) }) { throw ControlError.notHandedBack }
+    }
+
+    /// Repeats `step` until it returns true, for up to two seconds.
+    @discardableResult
+    private static func settle(_ wait: (Double) -> Void, _ step: (_ first: Bool) -> Bool) -> Bool {
+        for n in 0..<20 {
+            if step(n == 0) { return true }
+            wait(0.1)
+        }
+        return false
+    }
+
+    /// The app's side of handing every fan back: runs the helper, then checks the result
+    /// itself, and runs it again if macOS is still shut out. An installed helper may be an
+    /// older one that reports success too early; running it a second time does release.
+    /// - Parameters:
+    ///   - run: one `auto all` run of the helper; nil on success, else what went wrong.
+    ///   - held: reads whether macOS is still shut out.
+    /// - Returns: nil once macOS has the fans, else what went wrong.
+    public static func release(attempts: Int = 3, run: () -> String?, held: () -> Bool,
+                               wait: (Double) -> Void = { Thread.sleep(forTimeInterval: $0) }) -> String? {
+        var failure: String?
+        for _ in 0..<attempts {
+            failure = run()
+            for _ in 0..<8 {
+                if !held() { return nil }
+                wait(0.15)
+            }
+        }
+        return failure ?? ControlError.notHandedBack.description
     }
 }
 
