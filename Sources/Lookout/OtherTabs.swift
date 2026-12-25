@@ -314,11 +314,19 @@ private struct FanRow: View {
 
 struct HistoryTab: View {
     @State private var monitor = Monitor.shared
-    @State private var rows: [History.SystemRow] = []
-    @State private var top: [(name: String, key: String, avgCPU: Double, minutes: Int)] = []
     @AppStorage("historyHours") private var hours = 24
+    /// What is drawn, with the span it was read for: nil until the first read arrives, and
+    /// kept while another span loads.
+    @State private var shown: Loaded?
 
-    @State private var since = Date()
+    private struct Loaded: Sendable {
+        let hours: Int, since: Date
+        let summary: HistorySummary
+        let top: [(name: String, key: String, avgCPU: Double, minutes: Int)]
+    }
+
+    /// Reads again when the span changes and each time the panel opens.
+    private struct Request: Equatable { let hours: Int, open: Bool }
 
     var body: some View {
         ScrollView {
@@ -331,75 +339,75 @@ struct HistoryTab: View {
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
                 }
-                if rows.count < 2 {
-                    Text("History builds up a minute at a time. Check back soon.").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    let cpu = rows.map { $0.cpu / Double(Monitor.shared.cores) }
-                    TimeChart(title: "CPU", summary: "avg \(Int((cpu.reduce(0, +) / Double(cpu.count)).rounded()))% · peak \(Int((cpu.max() ?? 0).rounded()))%",
-                              points: zip(rows, cpu).map { ($0.at, $1) }, domain: 0...100, ticks: [0, 50, 100], unit: "%",
-                              color: .accentColor, since: since, hours: hours, height: 96)
-                    let temps = rows.compactMap { r in r.temp.map { (r.at, $0) } }
-                    if temps.count >= 2 {
-                        let lo = ((temps.map(\.1).min() ?? 0) / 10).rounded(.down) * 10
-                        let hi = max(lo + 20, ((temps.map(\.1).max() ?? 0) / 10).rounded(.up) * 10)
-                        // A warm hue for heat; it is a reading, not a warning.
-                        TimeChart(title: "Temperature", summary: "peak \(Int((temps.map(\.1).max() ?? 0).rounded()))°",
-                                  points: temps, domain: lo...hi, ticks: [lo, hi], unit: "°",
-                                  color: .orange, since: since, hours: hours, height: 64)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Heaviest, on average").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 4)
-                    let peak = max(top.map(\.avgCPU).max() ?? 1, 0.1)
-                    ForEach(top, id: \.key) { t in
-                        HStack {
-                            Text(t.name).lineLimit(1).truncationMode(.middle)
-                            Spacer(minLength: 8)
-                            Text(Fmt.cpu(t.avgCPU)).monospacedDigit().foregroundStyle(.secondary)
-                        }
-                        .font(.callout).padding(.horizontal, 6).frame(height: 22)
-                        // Each row's share of the heaviest, drawn behind it.
-                        .background(alignment: .leading) {
-                            GeometryReader { g in
-                                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.accentColor.opacity(0.1))
-                                    .frame(width: max(4, g.size.width * t.avgCPU / peak))
-                            }
-                        }
-                        .help(t.key)
-                    }
+                if let shown { content(shown) }
+                else if monitor.history == nil {
+                    Text("The history file can't be opened.").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(14)
         }
-        .onAppear { load() }
-        .onChange(of: hours) { load() }
-        .onChange(of: monitor.panelOpen) { if monitor.panelOpen { load() } }
-        // History grows a minute at a time: follow it while the panel is open, and only then.
-        .task(id: monitor.panelOpen) {
-            guard monitor.panelOpen else { return }
-            while true {
+        // Snapshot mode draws at once and quits: it can't wait for a read in the background.
+        .onAppear { if let h = monitor.history, Snapshot.dir != nil { shown = Self.read(h, hours: hours) } }
+        .task(id: Request(hours: hours, open: monitor.panelOpen)) {
+            guard monitor.panelOpen, Snapshot.dir == nil, let h = monitor.history else { return }
+            // History grows a minute at a time: follow it while the panel is open, and only then.
+            while !Task.isCancelled {
+                let hours = hours
+                let loaded = await Task.detached(priority: .userInitiated) { Self.read(h, hours: hours) }.value
+                // The span changed or the panel closed meanwhile: a newer read is on its way.
+                if Task.isCancelled { return }
+                shown = loaded
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
-                load()
             }
         }
     }
 
-    private func load() {
-        guard let h = Monitor.shared.history else { return }
+    /// Can take seconds over a week of rows, so never on the main thread.
+    nonisolated private static func read(_ h: History, hours: Int) -> Loaded {
         let since = Date().addingTimeInterval(-Double(hours) * 3600)
-        self.since = since
         h.flush()
-        let all = h.system(since: since)
-        // At most ~240 points: average minutes into buckets.
-        let step = max(1, all.count / 240)
-        rows = stride(from: 0, to: all.count, by: step).map { i in
-            let s = all[i..<min(all.count, i + step)]
-            let temps = s.compactMap(\.temp)
-            return History.SystemRow(at: s.first!.at, cpu: s.map(\.cpu).reduce(0, +) / Double(s.count),
-                                     memUsed: s.map(\.memUsed).max() ?? 0, fanRPM: s.compactMap(\.fanRPM).max(),
-                                     temp: temps.isEmpty ? nil : temps.reduce(0, +) / Double(temps.count))
+        return Loaded(hours: hours, since: since, summary: HistorySummary(h.system(since: since)), top: h.top(since: since, limit: 10))
+    }
+
+    @ViewBuilder private func content(_ shown: Loaded) -> some View {
+        let s = shown.summary, cores = Double(monitor.cores)
+        if s.points.count < 2 {
+            Text("History builds up a minute at a time. Check back soon.").font(.caption).foregroundStyle(.secondary)
+        } else {
+            TimeChart(title: "CPU", summary: "avg \(Int((s.averageCPU / cores).rounded()))% · peak \(Int((s.peakCPU / cores).rounded()))%",
+                      points: s.points.map { ($0.at, $0.cpu / cores) }, domain: 0...100, ticks: [0, 50, 100], unit: "%",
+                      color: .accentColor, since: shown.since, hours: shown.hours, height: 96)
+            let temps = s.points.compactMap { r in r.temp.map { (r.at, $0) } }
+            if temps.count >= 2, let peak = s.peakTemp {
+                let lo = ((temps.map(\.1).min() ?? 0) / 10).rounded(.down) * 10
+                // Room for the true peak, though the averaged line may not reach it.
+                let hi = max(lo + 20, (peak / 10).rounded(.up) * 10)
+                // A warm hue for heat; it is a reading, not a warning.
+                TimeChart(title: "Temperature", summary: "peak \(Int(peak.rounded()))°",
+                          points: temps, domain: lo...hi, ticks: [lo, hi], unit: "°",
+                          color: .orange, since: shown.since, hours: shown.hours, height: 64)
+            }
         }
-        top = h.top(since: since, limit: 10)
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Heaviest, on average").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 4)
+            let peak = max(shown.top.map(\.avgCPU).max() ?? 1, 0.1)
+            ForEach(shown.top, id: \.key) { t in
+                HStack {
+                    Text(t.name).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Text(Fmt.cpu(t.avgCPU)).monospacedDigit().foregroundStyle(.secondary)
+                }
+                .font(.callout).padding(.horizontal, 6).frame(height: 22)
+                // Each row's share of the heaviest, drawn behind it.
+                .background(alignment: .leading) {
+                    GeometryReader { g in
+                        RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.accentColor.opacity(0.1))
+                            .frame(width: max(4, g.size.width * t.avgCPU / peak))
+                    }
+                }
+                .help(t.key)
+            }
+        }
     }
 }
 

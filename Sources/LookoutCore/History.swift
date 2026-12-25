@@ -27,6 +27,11 @@ public final class History: @unchecked Sendable {
 
     private var db: OpaquePointer?
     private let lock = NSLock()
+    /// The History tab's reads can take seconds over a week of rows. They have their own
+    /// connection and lock (WAL lets both work at once), so they never hold up sampling or
+    /// `baseline`, which the main thread asks for.
+    private var reader: OpaquePointer?
+    private let readLock = NSLock()
     /// Rows below this CPU (percent of one core) are not stored unless memory is large.
     public static let minCPU = 0.5
     public static let minMemory: UInt64 = 200 << 20
@@ -50,9 +55,14 @@ public final class History: @unchecked Sendable {
         CREATE TABLE IF NOT EXISTS sys_minute (m INTEGER PRIMARY KEY, cpu REAL NOT NULL, mem INTEGER NOT NULL,
             fan REAL, temp REAL);
         """)
+        guard sqlite3_open_v2(url.path, &reader, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            sqlite3_close(reader); sqlite3_close(db)
+            throw NSError(domain: "History", code: 2, userInfo: [NSLocalizedDescriptionKey: "Cannot read \(url.path)"])
+        }
+        sqlite3_busy_timeout(reader, 2000)
     }
 
-    deinit { flush(); sqlite3_close(db) }
+    deinit { flush(); sqlite3_close(reader); sqlite3_close(db) }
 
     /// Adds a sample that stands for `dt` seconds.
     public func record(_ procs: [Proc], machineCPU: Double, memUsed: UInt64, fanRPM: Double?, temp: Double?, dt: Double, at now: Date = Date()) {
@@ -154,10 +164,10 @@ public final class History: @unchecked Sendable {
 
     /// Whole-Mac rows since `since`, oldest first.
     public func system(since: Date) -> [SystemRow] {
-        lock.lock(); defer { lock.unlock() }
+        readLock.lock(); defer { readLock.unlock() }
         var rows: [SystemRow] = []
         var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, "SELECT m, cpu, mem, fan, temp FROM sys_minute WHERE m >= ? ORDER BY m", -1, &stmt, nil) == SQLITE_OK {
+        if sqlite3_prepare_v2(reader, "SELECT m, cpu, mem, fan, temp FROM sys_minute WHERE m >= ? ORDER BY m", -1, &stmt, nil) == SQLITE_OK {
             sqlite3_bind_int64(stmt, 1, Int64(since.timeIntervalSince1970 / 60))
             while sqlite3_step(stmt) == SQLITE_ROW {
                 rows.append(SystemRow(at: Date(timeIntervalSince1970: Double(sqlite3_column_int64(stmt, 0)) * 60),
@@ -173,19 +183,19 @@ public final class History: @unchecked Sendable {
     /// The heaviest executables by average CPU since `since`, averaged over the minutes
     /// Lookout was recording: time asleep, or before it was installed, doesn't dilute it.
     public func top(since: Date, limit: Int = 10) -> [(name: String, key: String, avgCPU: Double, minutes: Int)] {
-        lock.lock(); defer { lock.unlock() }
+        readLock.lock(); defer { readLock.unlock() }
         let from = Int64(since.timeIntervalSince1970 / 60)
         var out: [(String, String, Double, Int)] = []
         var stmt: OpaquePointer?
         var span = 1.0
-        if sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM sys_minute WHERE m >= ?", -1, &stmt, nil) == SQLITE_OK {
+        if sqlite3_prepare_v2(reader, "SELECT COUNT(*) FROM sys_minute WHERE m >= ?", -1, &stmt, nil) == SQLITE_OK {
             sqlite3_bind_int64(stmt, 1, from)
             if sqlite3_step(stmt) == SQLITE_ROW { span = max(1.0, Double(sqlite3_column_int64(stmt, 0))) }
         }
         sqlite3_finalize(stmt)
         stmt = nil
         let sql = "SELECT key, MAX(name), SUM(cpu), COUNT(*) FROM proc_minute WHERE m >= ? GROUP BY key ORDER BY SUM(cpu) DESC LIMIT ?"
-        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+        if sqlite3_prepare_v2(reader, sql, -1, &stmt, nil) == SQLITE_OK {
             sqlite3_bind_int64(stmt, 1, from)
             sqlite3_bind_int(stmt, 2, Int32(limit))
             while sqlite3_step(stmt) == SQLITE_ROW {
@@ -201,6 +211,30 @@ public final class History: @unchecked Sendable {
 }
 
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+/// A span of whole-Mac history made ready to draw: averaged into few enough points for a
+/// chart, with the figures beside it taken from every minute. A week's points stand for 40
+/// minutes each, so a peak read off them would miss any short one.
+public struct HistorySummary: Equatable, Sendable {
+    public let points: [History.SystemRow]
+    public let averageCPU: Double
+    public let peakCPU: Double
+    public let peakTemp: Double?
+
+    public init(_ rows: [History.SystemRow], maxPoints: Int = 240) {
+        let step = max(1, (rows.count + maxPoints - 1) / maxPoints)
+        points = stride(from: 0, to: rows.count, by: step).map { i in
+            let s = rows[i..<min(rows.count, i + step)]
+            let temps = s.compactMap(\.temp)
+            return History.SystemRow(at: s.first!.at, cpu: s.map(\.cpu).reduce(0, +) / Double(s.count),
+                                     memUsed: s.map(\.memUsed).max() ?? 0, fanRPM: s.compactMap(\.fanRPM).max(),
+                                     temp: temps.isEmpty ? nil : temps.reduce(0, +) / Double(temps.count))
+        }
+        averageCPU = rows.isEmpty ? 0 : rows.map(\.cpu).reduce(0, +) / Double(rows.count)
+        peakCPU = rows.map(\.cpu).max() ?? 0
+        peakTemp = rows.compactMap(\.temp).max()
+    }
+}
 
 /// Decides when a process is running above its own usual: three straight minutes over
 /// both a floor and well over its 95th percentile. Without enough history it only flags

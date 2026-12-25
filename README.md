@@ -140,10 +140,14 @@ Reading fans needs nothing. Setting them needs root, so **Install Fan Helper…*
 tab copies a small program, `lookout-fanctl`, to `/Library/PrivilegedHelperTools/` and adds a
 `sudoers` rule that lets **only that program** run as root. macOS asks for your password once.
 
-The helper only reads (`status`, `keys`), sets a speed (`set <fan> <rpm>`, checked against
+The helper only reads (`status`, `keys`, `version`), sets a speed (`set <fan> <rpm>`, checked against
 the fan's own minimum and maximum) or hands fans back (`auto`). It accepts nothing else. Fans go back to Auto when Lookout quits,
 when it's killed, and on the next launch if a crash left them fixed. On M3 and later it also
-hands control back to macOS's thermal management.
+hands control back to macOS's thermal management, and checks that it took: if anything still
+holds the fans while Lookout is on Auto, the Fans tab says so and offers **Release**.
+
+Updating Lookout doesn't replace the helper. When it needs a newer one, the Fans tab shows
+**Update…**.
 
 To remove it, use **⚙ → Remove Fan Helper…**, or:
 

@@ -56,6 +56,37 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(h.system(since: t0).count, 5)
     }
 
+    func testSummaryKeepsShortPeaksThatAveragingHides() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let rows = (0..<10_000).map { i in
+            History.SystemRow(at: t0.addingTimeInterval(Double(i) * 60), cpu: i == 5000 ? 900 : 100, memUsed: 1, fanRPM: nil, temp: i == 5000 ? 116 : 60)
+        }
+        let s = HistorySummary(rows)
+        XCTAssertLessThanOrEqual(s.points.count, 240)
+        XCTAssertLessThan(s.points.compactMap(\.temp).max()!, 70)
+        XCTAssertEqual(s.peakTemp, 116)
+        XCTAssertEqual(s.peakCPU, 900)
+        XCTAssertEqual(s.averageCPU, 100.08, accuracy: 0.001)
+        XCTAssertEqual(HistorySummary([]).points, [])
+        XCTAssertNil(HistorySummary([]).peakTemp)
+    }
+
+    /// A long read for the History tab must not hold up recording or baselines.
+    func testReadingDoesNotBlockRecording() throws {
+        let h = try History(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite"))
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let procs = (0..<200).map { proc(Int32($0 + 10), name: "p\($0)", path: "/bin/p\($0)", cpu: 5) }
+        DispatchQueue.concurrentPerform(iterations: 2) { worker in
+            for i in 0..<60 {
+                if worker == 0 { h.record(procs, machineCPU: 10, memUsed: 1, fanRPM: nil, temp: 50, dt: 60, at: t0.addingTimeInterval(Double(i) * 60)) }
+                else { _ = h.top(since: t0); _ = h.system(since: t0) }
+            }
+        }
+        h.flush()
+        XCTAssertEqual(h.system(since: t0).count, 60, "no minute lost while reading")
+        XCTAssertEqual(h.top(since: t0, limit: 500).count, 200)
+    }
+
     func testWatchdogFlagsAboveUsualOnlyAfterThreeMinutes() {
         var w = Watchdog()
         let base = History.Baseline(minutes: 1000, median: 2, p95: 5)   // threshold max(20, 17.5) = 20
