@@ -237,9 +237,9 @@ struct FansTab: View {
                 }
                 if control.mode == .auto {
                     if control.held && !control.busy {
-                        // Fans that say Auto but can't speed up: worth a warning, and one way out.
+                        // On Auto, yet still fixed or locked: worth a warning, and one way out.
                         HStack(spacing: 8) {
-                            Label("Something is holding the fans, so macOS can't speed them up.", systemImage: "exclamationmark.triangle.fill")
+                            Label("macOS can't control the fans right now.", systemImage: "exclamationmark.triangle.fill")
                                 .font(.caption).foregroundStyle(Color.attention).fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 4)
                             Button("Release") { control.set(.auto) }.controlSize(.small)
