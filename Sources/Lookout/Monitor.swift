@@ -102,7 +102,9 @@ final class Monitor {
             let mem = MemoryStats.read()
             var fans: [Fan]? = nil
             var temps: (cpu: Double?, gpu: Double?)? = nil
-            if wantSensors { (fans, temps) = sensors.read() }
+            var held: Bool? = nil
+            let sensedAt = Date()
+            if wantSensors { (fans, temps, held) = sensors.read() }
             var launchdNow: Set<Int32>? = nil
             var orphans: [Orphan]? = nil
             if wantOrphans {
@@ -118,6 +120,7 @@ final class Monitor {
                             fanRPM: fans?.map(\.rpm).max(), temp: temps?.cpu, dt: dt, at: now)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    if let held { FanControl.shared.observe(held: held, at: sensedAt) }
                     self.apply(procs: procs, machine: machine, mem: mem, fans: fans, temps: temps, orphans: orphans, launchd: launchdNow, dt: dt, now: now)
                 }
             }
@@ -246,8 +249,8 @@ final class Sensors: @unchecked Sendable {
     private let smc = SMC()
     private lazy var temps: Temperatures? = smc.map(Temperatures.init)
 
-    func read() -> ([Fan]?, (cpu: Double?, gpu: Double?)?) {
-        guard let smc else { return (nil, nil) }
-        return (Fans.read(smc), temps?.read())
+    func read() -> (fans: [Fan]?, temps: (cpu: Double?, gpu: Double?)?, held: Bool?) {
+        guard let smc else { return (nil, nil, nil) }
+        return (Fans.read(smc), temps?.read(), Fans.held(smc))
     }
 }

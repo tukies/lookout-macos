@@ -236,7 +236,19 @@ struct FansTab: View {
                     .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small).disabled(control.busy)
                 }
                 if control.mode == .auto {
-                    Text("macOS controls the fans, as it does by default.").font(.caption).foregroundStyle(.secondary)
+                    if control.held && !control.busy {
+                        // Fans that say Auto but can't speed up: worth a warning, and one way out.
+                        HStack(spacing: 8) {
+                            Label("Something is holding the fans, so macOS can't speed them up.", systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption).foregroundStyle(Color.attention).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Button("Release") { control.set(.auto) }.controlSize(.small)
+                                .help("Hand every fan back to macOS")
+                        }
+                    } else {
+                        Text(control.held ? "Handing the fans back to macOS…" : "macOS controls the fans, as it does by default.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 } else {
                     HStack(spacing: 10) {
                         // A fan whose limits could not be read has no range to slide over.
@@ -257,6 +269,14 @@ struct FansTab: View {
                     .controlSize(.small)
                     Text("All fans follow this speed. They go back to Auto when Lookout quits.")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                if control.helperOutdated {
+                    HStack(spacing: 8) {
+                        Text("The fan helper is from another version of Lookout. macOS will ask for your password to update it.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Button("Update…") { control.install() }.controlSize(.small).disabled(control.busy)
+                    }
                 }
             }
         }

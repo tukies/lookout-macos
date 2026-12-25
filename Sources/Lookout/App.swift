@@ -37,10 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             source.setEventHandler { NSApp.terminate(nil) }
             source.resume()
             Self.termSource = source
-            // Give the first sensor read a moment, then undo fans a crashed run left fixed.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                MainActor.assumeIsolated { FanControl.shared.restoreOnLaunch(Monitor.shared.fans) }
-            }
+            FanControl.shared.restoreOnLaunch()
         }
     }
 

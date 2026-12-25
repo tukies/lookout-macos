@@ -124,4 +124,38 @@ final class FanTests: XCTestCase {
         XCTAssertEqual(Fans.release(run: { "sudo: a password is required" }, held: { true }, wait: { _ in }), "sudo: a password is required")
         XCTAssertNotNil(Fans.release(run: { nil }, held: { true }, wait: { _ in }), "a helper that claims success is not believed")
     }
+
+    // MARK: Requests
+
+    /// Fixed fails while a newer Fixed is queued: that one still applies, so the panel must
+    /// go on saying Fixed, and quitting must hand the fans back.
+    func testAnOlderFailureDoesNotHideANewerFixedSpeed() {
+        var r = FanRequests()
+        let first = r.begin(.fixed(3000)), second = r.begin(.fixed(6000))
+        r.finish(first, failure: "refused", released: true)
+        XCTAssertEqual(r.mode, .fixed(6000))
+        XCTAssertTrue(r.needsRelease)
+        XCTAssertNil(r.error)
+        r.finish(second, failure: nil, released: false)
+        XCTAssertEqual(r.mode, .fixed(6000))
+        XCTAssertTrue(r.needsRelease)
+    }
+
+    func testAFailedFixFallsBackToAuto() {
+        var r = FanRequests()
+        r.finish(r.begin(.fixed(3000)), failure: "refused", released: true)
+        XCTAssertEqual(r.mode, .auto)
+        XCTAssertEqual(r.error, "refused")
+        XCTAssertFalse(r.needsRelease)
+    }
+
+    func testAutoThatDidNotReleaseStillNeedsRelease() {
+        var r = FanRequests()
+        r.finish(r.begin(.fixed(3000)), failure: nil, released: false)
+        r.finish(r.begin(.auto), failure: "not handed back", released: false)
+        XCTAssertEqual(r.mode, .auto)
+        XCTAssertTrue(r.needsRelease)
+        r.finish(r.begin(.auto), failure: nil, released: true)
+        XCTAssertFalse(r.needsRelease)
+    }
 }

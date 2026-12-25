@@ -161,6 +161,41 @@ public enum Fans {
     }
 }
 
+/// What was last asked of the fans, and whether they still have to be handed back. Runs of
+/// the helper take seconds and queue up, so a result can arrive after a newer request: only
+/// the newest one's result may change what the panel says.
+public struct FanRequests: Equatable, Sendable {
+    public enum Mode: Equatable, Sendable { case auto, fixed(Double) }
+
+    public private(set) var mode: Mode = .auto
+    public private(set) var error: String?
+    /// Lookout fixed the fans, or tried to, and has not seen them back with macOS since.
+    public private(set) var needsRelease = false
+    private var latest = 0
+
+    public init(mode: Mode = .auto) { self.mode = mode }
+
+    /// Notes a request; pass the number it returns to `finish`.
+    public mutating func begin(_ newMode: Mode) -> Int {
+        latest += 1
+        mode = newMode
+        error = nil
+        if newMode != .auto { needsRelease = true }
+        return latest
+    }
+
+    /// - Parameters:
+    ///   - failure: what went wrong, or nil.
+    ///   - released: macOS was seen to have the fans when the run ended.
+    public mutating func finish(_ id: Int, failure: String?, released: Bool) {
+        guard id == latest else { return }
+        error = failure
+        // A failed run never leaves fans fixed on purpose: it hands them back.
+        if failure != nil { mode = .auto }
+        if mode == .auto { needsRelease = !released }
+    }
+}
+
 /// Hottest CPU and GPU sensor, in °C. Apple silicon names its core sensors Tp…/Te… (CPU)
 /// and Tg… (GPU); Intel Macs use TC… and TG…, where Tp… is the power supply. The list is
 /// found once, then only those keys are read.

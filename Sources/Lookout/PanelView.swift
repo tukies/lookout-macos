@@ -130,6 +130,7 @@ private struct Summary: View {
     private var fanDetail: String {
         if monitor.fans.isEmpty { return "none" }
         if case .fixed = FanControl.shared.mode { return "fixed speed" }
+        if FanControl.shared.held, !FanControl.shared.busy { return "held" }
         return (monitor.fans.map(\.rpm).max() ?? 0) < 1 ? "idle" : "auto"
     }
 }
